@@ -1,4 +1,4 @@
-# 🐾 purr: Pull Request Review
+# 🐾 purr: Zen mode offline Pull Request Review
 
 A fast, local, single-player PR review tool. No comments, no social features: just reading code well. Purrs along on your machine. 🐈
 
