@@ -109,6 +109,9 @@ main { overflow: auto; background: var(--code-bg); min-width: 0; }
 .ex-btn:hover { background: var(--accent); color: var(--bg); }
 .ex-btn.static { display: inline-block; visibility: visible; vertical-align: middle; }
 .ln.del .no, .ln.del .code { opacity: 0.5; }
+/* The one gutter cue: removed lines' numbers are red. Added lines' numbers
+   look like any other; the code itself stays neutral. */
+.ln.del .no { color: var(--del); opacity: 0.75; }
 /* Where hidden removed lines were: a neutral dashed hairline. */
 .ln.del-above { border-top: 1px dashed color-mix(in srgb, var(--code-fg) 35%, transparent); margin-top: -1px; }
 .code { padding-right: 32px; tab-size: 4; }
@@ -119,6 +122,8 @@ body.mod .ln { cursor: pointer; }
 body.mod .ln:hover .code { text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 3px; }
 
 .gap { border-block: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 70%, transparent); }
+/* Right under the file header, whose own border already separates them. */
+.diff > .gap:first-child { border-top: none; }
 .gap-inner { position: sticky; left: 0; display: flex; align-items: center; gap: 6px; height: 26px; padding-left: 80px; width: fit-content; }
 .gap button { background: none; border: none; color: var(--accent); padding: 0 6px; font: 12px var(--mono); }
 .gap button:hover { text-decoration: underline; }

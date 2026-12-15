@@ -48,9 +48,10 @@ struct Cli {
     /// Explain the changes in FILE in the terminal instead of opening a window
     #[arg(long, value_name = "FILE")]
     explain: Option<String>,
-    /// Print the built-in explain prompt (a starting point for prompt_file)
-    #[arg(long)]
-    print_explain_prompt: bool,
+    /// Print a built-in explain prompt, a starting point for prompt_file:
+    /// "full", "short", or (no value) the one your config uses
+    #[arg(long, value_name = "VARIANT", num_args = 0..=1, default_missing_value = "configured")]
+    print_explain_prompt: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -287,10 +288,14 @@ fn explain_in_terminal(app: &App, path: &str) -> anyhow::Result<()> {
         match explain::cached(cfg, &prompt) {
             Some(answer) => println!("{answer}"),
             None => {
+                let mut streamed = String::new();
                 let answer = explain::ask(cfg, &prompt, |chunk| {
                     print!("{chunk}");
+                    streamed.push_str(chunk);
                     let _ = std::io::stdout().flush();
                 })?;
+                // The final answer can carry a note the stream didn't (e.g. cut off at max_tokens).
+                print!("{}", answer.strip_prefix(streamed.trim()).unwrap_or(""));
                 explain::store(cfg, &prompt, &answer);
                 println!();
             }
@@ -301,8 +306,23 @@ fn explain_in_terminal(app: &App, path: &str) -> anyhow::Result<()> {
 
 fn main() {
     let cli = Cli::parse();
-    if cli.print_explain_prompt {
-        print!("{}", explain::DEFAULT_PROMPT);
+    if let Some(which) = &cli.print_explain_prompt {
+        let v = match which.as_str() {
+            "full" => config::PromptVariant::Full,
+            "short" => config::PromptVariant::Short,
+            "configured" => match config::load() {
+                Ok(c) => explain::variant(&c.explain),
+                Err(e) => {
+                    eprintln!("purr: {e:#}");
+                    std::process::exit(1);
+                }
+            },
+            other => {
+                eprintln!("purr: unknown prompt variant '{other}' (use full or short)");
+                std::process::exit(1);
+            }
+        };
+        print!("{}", explain::builtin(v));
         return;
     }
     let app = match prepare(&cli) {

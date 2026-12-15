@@ -1,6 +1,10 @@
-# 🐾 purr: Zen mode offline Pull Request Review
+# 🐾 purr: purrfectly local code review for any branch
 
 A fast, local, single-player PR review tool. No comments, no social features: just reading code well. Purrs along on your machine. 🐈
+
+![purr reviewing a branch in dark mode, with a plain-English walkthrough of the hovered section in the Explain panel](assets/screenshots/explain-dark.png)
+
+![purr in light mode with removed lines hidden: dashed hairlines mark where code was removed](assets/screenshots/hide-removed-light.png)
 
 ## 😺 Why purr
 
@@ -29,7 +33,7 @@ The diff runs from the merge-base of the two branches to the feature branch, lik
 
 ## Features
 
-- **No green/red anywhere in the diff.** No overlay, glyphs or gutter bars: unchanged context lines get a faint gray tint, added lines are plain, and removed lines are faded.
+- **No green/red over your code.** No overlay, glyphs or gutter bars: unchanged context lines get a faint gray tint, added lines are plain, and removed lines are faded. Only removed lines' numbers are tinted red in the gutter.
 - **Dark, light or auto** (follows the OS) via `appearance` in the config, with a syntax theme for each mode.
 - **Hide removed lines** (`d`). A dashed hairline marks where lines were removed.
 - **Context you can expand.** `↓ 20` / `↑ 20` / *show all* on each collapsed section, `+`/`−` for more context everywhere, `f` for the whole file. Both full file versions are already loaded, so expanding is instant.
@@ -73,7 +77,11 @@ timeout_secs = 300                  # local models are slow; the default is 120
 
 With `provider = "ollama"`, purr connects to an Ollama server you run yourself (the Ollama app, or `ollama serve`) at `http://127.0.0.1:11434`. It never starts Ollama, sends one request at a time, and keeps thinking off. Answers stream into the card, and a timer shows "thinking…" / "writing…" while you wait. See `purr.example.toml` for `max_tokens`, `num_ctx`, `keep_alive` and `url`.
 
-The prompt is one file: [`src-tauri/prompts/explain.md`](src-tauri/prompts/explain.md). To customise it, run `purr --print-explain-prompt > ~/.config/purr/explain.md`, edit it, and set `prompt_file = "explain.md"` under `[explain]`. Edits apply on the next explanation, without a restart. Use the ↻ button to regenerate a cached answer.
+There are two built-in prompts:
+- [`explain.md`](src-tauri/prompts/explain.md) (`prompt = "full"`, the default): detailed rules and two worked examples.
+- [`explain-short.md`](src-tauri/prompts/explain-short.md) (`prompt = "short"`): the same output format in about a third of the tokens, for small non-thinking local models. Thinking models tend to deliberate longer on the short prompt, so for them the full prompt is faster.
+
+To customise one, run `purr --print-explain-prompt short > ~/.config/purr/explain.md` (or `full`), edit it, and set `prompt_file = "explain.md"` under `[explain]`. Edits apply on the next explanation, without a restart. Use the ↻ button to regenerate a cached answer.
 
 ## Building
 

@@ -68,6 +68,20 @@ pub enum Provider {
     Command,
 }
 
+/// Which built-in explain prompt to use (`prompt_file` overrides both).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PromptVariant {
+    /// `prompts/explain.md`: detailed rules and two worked examples. Best for
+    /// Claude and for thinking models, which deliberate longer when the
+    /// instructions leave room.
+    #[default]
+    Full,
+    /// `prompts/explain-short.md`: the same format in about a third of the
+    /// tokens. For small non-thinking local models.
+    Short,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExplainConfig {
@@ -97,6 +111,8 @@ pub struct ExplainConfig {
     /// Your own prompt template; the built-in one is `purr --print-explain-prompt`.
     /// Relative paths are relative to the config file's folder.
     pub prompt_file: Option<PathBuf>,
+    /// Built-in prompt: "full" (default) or "short" (small non-thinking local models).
+    pub prompt: PromptVariant,
     pub timeout_secs: u64,
     /// Open the explain panel at startup.
     pub open: bool,
@@ -118,6 +134,7 @@ impl Default for ExplainConfig {
             keep_alive: None,
             context_lines: 10,
             prompt_file: None,
+            prompt: PromptVariant::Full,
             timeout_secs: 120,
             open: false,
             section_lines: 10,

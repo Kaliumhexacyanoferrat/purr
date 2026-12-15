@@ -54,7 +54,10 @@ provider = "claude"
 # keep_alive = "30m"                # ollama: how long the server keeps the model loaded
 # url = "http://127.0.0.1:11434"    # ollama: server address
 context_lines = 10                  # unchanged lines sent either side of a block
-# prompt_file = "explain.md"        # relative to this file; start from:
+# prompt = "full"                   # built-in prompt: "full" (default) or "short"; short is
+#                                   #   ~1/3 the tokens, for small non-thinking local models
+#                                   #   (thinking models deliberate longer on it: slower)
+# prompt_file = "explain.md"        # your own prompt, relative to this file; start from:
 #                                   #   purr --print-explain-prompt > ~/.config/purr/explain.md
 timeout_secs = 120
 section_lines = 10                  # bigger blocks are explained from the hovered line

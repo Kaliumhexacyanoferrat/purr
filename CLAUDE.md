@@ -26,7 +26,7 @@ Use **bun** for the UI (not npm or yarn). Use `cargo` from the workspace root.
 - `src-tauri/src/editor.rs`: editor template (`{file}`, `{line}`) and launch
 - `src-tauri/src/comments.rs`: whole-line comment detection per language
 - `src-tauri/src/explain.rs`: explain providers, prompt filling, disk cache (`~/.cache/purr/explain`)
-- `src-tauri/prompts/explain.md`: **the only place the explain prompt lives** (compiled in with `include_str!`). Don't put prompt text in Rust or TS.
+- `src-tauri/prompts/explain.md` and `explain-short.md`: **the only places explain prompts live** (compiled in with `include_str!`). Don't put prompt text in Rust or TS. `prompt = "full"` (default) or `"short"` picks one, and `prompt_file` overrides both. Keep the full prompt as the default for every provider: on a thinking model (measured with a local Ollama model), the short prompt used its whole 1,500-token budget on hidden thinking, while the full prompt finished in about 100 s. Short suits non-thinking local models. Both share the output format and placeholders (kept at the end), and any format change must go into both.
 - `src-tauri/src/config.rs`: `~/.config/purr/config.toml`. Keep `purr.example.toml` in sync with it
 - `ui/src/App.tsx`: layout, file list, suffix filter, keys, viewed state
 - `ui/src/FileView.tsx`: diff rows, context expansion, ctrl+click
@@ -38,7 +38,7 @@ Use **bun** for the UI (not npm or yarn). Use `cargo` from the workspace root.
 
 - **Diff range is `merge-base(base, feature)..feature`**, the same as GitHub's three-dot diff.
 - **Running bare `purr` must just work.** The feature branch defaults to the checked-out branch (HEAD if detached). The base defaults to config `base`, else `main`, else `master`. Being on the base branch itself is an error with a hint. Only committed content is reviewed.
-- **No green/red in the diff body.** That means no overlay, no `+`/`−` glyphs and no gutter bars. Added lines are untinted and removed lines are faded (opacity). Where hidden removed lines were, a neutral dashed hairline is shown. Green and red stay only in the line counts. Unchanged context lines (`.ln.ctx`) get a faint gray tint (`color-mix` of `--code-fg`) so the changes stand out.
+- **No green/red in the diff body.** That means no overlay, no `+`/`−` glyphs and no gutter bars. Added lines are untinted and removed lines are faded (opacity). Where hidden removed lines were, a neutral dashed hairline is shown. The only colour cue is the line *number* of a removed line, which is red. Added lines' numbers look like any other line number (tried green, then darker; both felt noisy). The code text and backgrounds stay neutral. Otherwise green and red appear only in the line counts. Unchanged context lines (`.ln.ctx`) get a faint gray tint (`color-mix` of `--code-fg`) so the changes stand out.
 - **Appearance:** `appearance = dark | light | auto` in the config. The light palette lives in `:root[data-mode="light"]` in `styles.css`. Every new colour must be a CSS variable defined in both modes. Shiki tokens are coloured for one theme, so in auto mode an OS switch reloads the page.
 - **The backend sends every line of both file versions** (`Line { kind, old, new, text }`). Context expansion, full-file view and hide-removed are pure UI state and need no round trip. Don't switch to sending only hunks.
 - **Highlight whole files, not fragments.** Tokenize the full old and full new text, then map tokens back by line number, so the tokenizer state stays correct.

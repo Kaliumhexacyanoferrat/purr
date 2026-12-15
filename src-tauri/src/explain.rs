@@ -12,11 +12,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::config::{ExplainConfig, Provider};
+use crate::config::{ExplainConfig, PromptVariant, Provider};
 use crate::diff::{FileDiff, Kind};
 
 /// The built-in prompt template; edit `src-tauri/prompts/explain.md`.
 pub const DEFAULT_PROMPT: &str = include_str!("../prompts/explain.md");
+/// The short built-in prompt, for local models; edit `src-tauri/prompts/explain-short.md`.
+pub const SHORT_PROMPT: &str = include_str!("../prompts/explain-short.md");
+
+/// The built-in variant in effect.
+pub fn variant(cfg: &ExplainConfig) -> PromptVariant {
+    cfg.prompt
+}
+
+pub fn builtin(v: PromptVariant) -> &'static str {
+    match v {
+        PromptVariant::Short => SHORT_PROMPT,
+        PromptVariant::Full => DEFAULT_PROMPT,
+    }
+}
 
 /// The snippet sent to the model: the block plus `context` lines either side.
 ///
@@ -80,7 +94,7 @@ pub fn sections(diff: &FileDiff, max: usize) -> Vec<(usize, usize)> {
 pub fn template(cfg: &ExplainConfig) -> Result<String> {
     match &cfg.prompt_file {
         Some(p) => std::fs::read_to_string(p).with_context(|| format!("reading explain prompt_file {}", p.display())),
-        None => Ok(DEFAULT_PROMPT.to_string()),
+        None => Ok(builtin(variant(cfg)).to_string()),
     }
 }
 
@@ -131,19 +145,42 @@ pub fn command_line(cfg: &ExplainConfig) -> Result<(Vec<String>, Option<Vec<Stri
 
 /// Short label for the UI, e.g. "claude · haiku".
 pub fn label(cfg: &ExplainConfig) -> String {
-    match identity(cfg) {
+    let base = match identity(cfg) {
         Ok(_) => match cfg.provider {
             Provider::Claude => format!("claude · {}", cfg.model.as_deref().unwrap_or("haiku")),
             Provider::Ollama => format!("ollama · {}", cfg.model.as_deref().unwrap_or("")),
             Provider::Command => cfg.command.clone().unwrap_or_default(),
         },
-        Err(e) => format!("not configured: {e}"),
-    }
+        Err(e) => return format!("not configured: {e}"),
+    };
+    let prompt = match (&cfg.prompt_file, variant(cfg)) {
+        (Some(_), _) => "own prompt",
+        (None, PromptVariant::Short) => "short prompt",
+        (None, _) => "full prompt",
+    };
+    format!("{base} · {prompt}")
 }
 
 /// Answer with the configured provider, retrying once with the fallback argv
 /// (e.g. an Ollama model that doesn't support the thinking flag).
-pub fn ask(cfg: &ExplainConfig, prompt: &str, mut on_chunk: impl FnMut(&str)) -> Result<String> {
+pub fn ask(cfg: &ExplainConfig, prompt: &str, on_chunk: impl FnMut(&str)) -> Result<String> {
+    ask_raw(cfg, prompt, on_chunk).map(|a| tidy(&a))
+}
+
+/// Models sometimes repeat the prompt's closing label ("Outline:") first.
+fn tidy(answer: &str) -> String {
+    let t = answer.trim_start();
+    for label in ["Outline:", "Walkthrough:"] {
+        if let Some(rest) = t.strip_prefix(label) {
+            if rest.starts_with('\n') || rest.trim().is_empty() {
+                return rest.trim_start_matches(['\n', '\r']).trim_end().to_string();
+            }
+        }
+    }
+    answer.to_string()
+}
+
+fn ask_raw(cfg: &ExplainConfig, prompt: &str, mut on_chunk: impl FnMut(&str)) -> Result<String> {
     if cfg.provider == Provider::Ollama {
         return ollama(cfg, prompt, &mut on_chunk);
     }
@@ -485,6 +522,33 @@ mod tests {
         let s = sections(&d, 10);
         assert_eq!(s.len(), 2);
         assert_eq!(d.lines[s[1].1].text, "n22");
+    }
+
+    #[test]
+    fn echoed_labels_are_removed() {
+        assert_eq!(tidy("Outline:\nCreate `a`\n   Has x"), "Create `a`\n   Has x");
+        assert_eq!(tidy("Outline: keeps inline text"), "Outline: keeps inline text");
+    }
+
+    #[test]
+    fn prompt_variants() {
+        let claude = ExplainConfig::default();
+        let ollama = ExplainConfig { provider: Provider::Ollama, model: Some("m".into()), ..Default::default() };
+        // Full by default for every provider; short only when asked for.
+        assert_eq!(variant(&claude), PromptVariant::Full);
+        assert_eq!(variant(&ollama), PromptVariant::Full);
+        let short = ExplainConfig { prompt: PromptVariant::Short, ..ollama.clone() };
+        assert_eq!(template(&short).unwrap(), SHORT_PROMPT);
+        assert!(label(&short).ends_with("short prompt"));
+        assert!(label(&ollama).ends_with("full prompt"));
+
+        // The short prompt fills the same placeholders, keeps them at the end,
+        // and is much smaller.
+        let d = file("a\n", "b\n");
+        let p = prompt(SHORT_PROMPT, &claude, &d, d.hunks[0].start, d.hunks[0].end);
+        assert!(!p.contains("<!--") && !p.contains("{snippet}") && !p.contains("{language}") && !p.contains("{path}"));
+        assert!(p.ends_with("- a\n+ b\nOutline:"), "{p}");
+        assert!(strip_comments(SHORT_PROMPT).len() * 2 < strip_comments(DEFAULT_PROMPT).len());
     }
 
     #[test]

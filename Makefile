@@ -1,5 +1,5 @@
 # purr: PR review for the AI age
-.PHONY: ui install build dev test app install-mac
+.PHONY: ui install build dev test app install-mac install-macos macos
 REPO ?= .
 APP_DIR ?= /Applications
 BIN_DIR ?= $(HOME)/.local/bin
@@ -38,3 +38,6 @@ install-mac: app
 	printf '#!/bin/sh\n# PURR launcher: runs the app bundle so macOS shows its icon\nexec "$(APP_DIR)/purr.app/Contents/MacOS/purr" "$$@"\n' > "$(BIN_DIR)/purr"
 	chmod +x "$(BIN_DIR)/purr"
 	@echo "Installed $(APP_DIR)/purr.app and $(BIN_DIR)/purr"
+
+# Aliases
+install-macos macos: install-mac
