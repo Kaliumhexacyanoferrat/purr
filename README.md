@@ -1,0 +1,122 @@
+# 🐾 purr: Pull Request Review
+
+A fast, local, single-player PR review tool. No comments, no social features: just reading code well. Purrs along on your machine. 🐈
+
+## 😺 Why purr
+
+⌨️ **Launch it from your terminal, in the branch you're working on.**
+Type `purr`. It reviews your checked-out branch against `main`: no browser tab, no pushing first, no waiting for a PR page to load.
+
+🧹 **Hide the AI-generated jank and review the logic that matters.**
+One key hides comments, and a suffix filter hides tests, snapshots and lockfiles. Files whose only changes are comments drop out of the list, and the line counts shrink to the code you actually need to read.
+
+🗣️ **Review code in languages you don't fully understand.**
+Hover a changed line and press `e` for a structured, plain-English walkthrough of that section, written for a programmer who doesn't know the language. It runs on your own Claude Code login (no API key) or fully offline on a local Ollama model.
+
+🔍 **See as much or as little context as you need, and jump to your editor.**
+Expand any collapsed section, change the context size with `+`/`−`, or switch to the full file. Ctrl/⌘+click any line to open it in your favourite editor at that line.
+
+## Usage
+
+```
+purr                                 # review the checked-out branch against main
+purr <feature-branch> [base-branch] [-x _test.go,.snap] [-U 5] [--hide-removed] [--no-wrap] [-C repo]
+```
+
+With no arguments, the feature branch is the one checked out and the base is `base` from the config, else `main`, else `master`. Run it from anywhere inside the repo.
+
+The diff runs from the merge-base of the two branches to the feature branch, like GitHub's "Files changed" tab.
+
+## Features
+
+- **No green/red anywhere in the diff.** No overlay, glyphs or gutter bars: unchanged context lines get a faint gray tint, added lines are plain, and removed lines are faded.
+- **Dark, light or auto** (follows the OS) via `appearance` in the config, with a syntax theme for each mode.
+- **Hide removed lines** (`d`). A dashed hairline marks where lines were removed.
+- **Context you can expand.** `↓ 20` / `↑ 20` / *show all* on each collapsed section, `+`/`−` for more context everywhere, `f` for the whole file. Both full file versions are already loaded, so expanding is instant.
+- **Filter files by suffix.** From config, `-x`, or the box at the top of the sidebar.
+- **Totals follow the filters.** The sidebar summary shows files and lines added/removed for the files shown, plus what the filters hide.
+- **Ctrl/⌘+click any line** (or `o`) to open it in your editor. If the feature branch isn't checked out, purr opens the file from a worktree at the feature commit, so line numbers always match.
+- **Viewed checkboxes** (`v`), remembered per file content: a file becomes unviewed when it changes.
+- **Hide comments** (`c`). Hides whole-line comments (detected per language). This also feeds the filters: comment lines leave the line counts, and files whose only changes are comments are hidden.
+- **Explain.** Hover a changed line and click the `?` in the gutter (or press `e`) to get a structured, indented plain-English walkthrough of that section in the right panel, written for a programmer who doesn't know the language. A block of up to 10 changed lines is explained whole. Bigger blocks are explained from the hovered line, pulled back to its enclosing headings (`def`, `for`, `if`). Hovering a card highlights its lines. The panel collapses with its **›** knob (or `]`). Each section plus 10 lines of context goes to a small model: your installed Claude Code (`claude -p --model haiku`, no API key), a local Ollama model, or any command. Comments are never explained. Answers are cached on disk. `purr --explain <file>` explains a whole file in the terminal.
+- `--json` prints the session and all diffs, for scripts and AI tooling.
+
+## Keys
+
+| key | action |
+|---|---|
+| `j` / `k` | next / previous file |
+| `v` | toggle viewed (and advance) |
+| `d` | hide / show removed lines |
+| `c` | hide / show comments |
+| `e` | explain the section at the hovered line |
+| `[` / `]` | collapse / expand the file list / explain panel (or use their ‹ › knobs) |
+| `f` | full file |
+| `w` | line wrapping (on by default; `wrap = false` in config or `--no-wrap`) |
+| `+` / `-` | more / less context |
+| `/` | edit the suffix filter |
+| `x` | show hidden files |
+| `o`, Ctrl/⌘+click | open in editor |
+
+## Config
+
+`~/.config/purr/config.toml`. See [`purr.example.toml`](purr.example.toml).
+
+### Explain
+
+```toml
+[explain]
+provider = "ollama"                 # or "claude" (default) / "command"
+model = "qwen2.5-coder:7b"     # claude default: haiku
+timeout_secs = 300                  # local models are slow; the default is 120
+```
+
+With `provider = "ollama"`, purr connects to an Ollama server you run yourself (the Ollama app, or `ollama serve`) at `http://127.0.0.1:11434`. It never starts Ollama, sends one request at a time, and keeps thinking off. Answers stream into the card, and a timer shows "thinking…" / "writing…" while you wait. See `purr.example.toml` for `max_tokens`, `num_ctx`, `keep_alive` and `url`.
+
+The prompt is one file: [`src-tauri/prompts/explain.md`](src-tauri/prompts/explain.md). To customise it, run `purr --print-explain-prompt > ~/.config/purr/explain.md`, edit it, and set `prompt_file = "explain.md"` under `[explain]`. Edits apply on the next explanation, without a restart. Use the ↻ button to regenerate a cached answer.
+
+## Building
+
+Requires Rust, Bun and git.
+
+On macOS, install it as an app so the Dock shows its icon:
+
+```
+make install-mac    # builds purr.app → /Applications, launcher → ~/.local/bin/purr
+```
+
+You keep running `purr` from a terminal inside a repo. The launcher starts the binary inside `purr.app`, so macOS shows it as the app, with its icon. Override the locations with `make install-mac APP_DIR=~/Applications BIN_DIR=/usr/local/bin`. Opening `purr.app` from Finder does nothing useful, because it needs a repo to start in.
+
+Other platforms, or a plain binary without an app bundle:
+
+```
+make install                                   # builds UI + installs ~/.cargo/bin/purr
+make dev REPO=~/code/project ARGS="my-branch main"   # hot-reloading UI
+make test
+```
+
+To work on the UI in a plain browser, without Tauri, dump a session and run Vite:
+
+```
+purr my-branch main --json > ui/public/mock.json && cd ui && bun run dev   # open localhost:5173
+```
+
+## Layout
+
+```
+src-tauri/src/
+  main.rs     CLI, Tauri commands
+  git.rs      git plumbing (changed files, blobs, merge-base, review worktree)
+  diff.rs     merged full-file diff (similar, patience)
+  editor.rs   editor command templating + launch
+  comments.rs whole-line comment detection per language
+  explain.rs  explain prompt, providers (claude / ollama / command), disk cache
+src-tauri/prompts/explain.md   the explain prompt
+  config.rs   rc file
+ui/src/
+  App.tsx     layout, file list, filters, keys, viewed state
+  FileView.tsx  diff rendering, context expansion, ctrl+click
+  ExplainPanel.tsx  right-hand explain panel
+  Paw.tsx       the paw mark (also assets/paw.svg, assets/app-icon.svg → src-tauri/icons/icon.png)
+  highlight.ts  Shiki syntax highlighting (whole-file, both sides)
+```

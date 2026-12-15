@@ -1,0 +1,94 @@
+# purr
+
+A local, single-player PR review desktop app: `purr <feature> [base]`. A Rust core (Tauri v2) does git and diffing, and a SolidJS UI renders the diff. There are deliberately no social features (comments, approvals, accounts).
+
+## Commands
+
+```
+make test     # cargo test + tsc --noEmit. Run before calling work done
+make build    # UI build + release binary with the UI embedded → target/release/purr
+make install  # same, installed to ~/.cargo/bin/purr
+make app      # macOS bundle: target/release/bundle/macos/purr.app (Tauri CLI from ui/node_modules)
+make install-mac  # purr.app → /Applications + launcher script → ~/.local/bin/purr (Dock shows the icon)
+make dev REPO=<repo> ARGS="<feature> <base>"   # Vite hot reload + cargo run
+purr                                           # checked-out branch vs main (or master)
+purr --explain <file>                          # run the explain prompt in the terminal (real provider)
+purr <feature> <base> -C <repo> --json         # inspect backend output without a window
+```
+
+Use **bun** for the UI (not npm or yarn). Use `cargo` from the workspace root.
+
+## Layout
+
+- `src-tauri/src/main.rs`: CLI (clap), `Session`, Tauri commands (`get_session`, `get_file_diff`, `open_in_editor`)
+- `src-tauri/src/git.rs`: all git access, by shelling out to the `git` CLI
+- `src-tauri/src/diff.rs`: merged full-file diff (`similar`, patience)
+- `src-tauri/src/editor.rs`: editor template (`{file}`, `{line}`) and launch
+- `src-tauri/src/comments.rs`: whole-line comment detection per language
+- `src-tauri/src/explain.rs`: explain providers, prompt filling, disk cache (`~/.cache/purr/explain`)
+- `src-tauri/prompts/explain.md`: **the only place the explain prompt lives** (compiled in with `include_str!`). Don't put prompt text in Rust or TS.
+- `src-tauri/src/config.rs`: `~/.config/purr/config.toml`. Keep `purr.example.toml` in sync with it
+- `ui/src/App.tsx`: layout, file list, suffix filter, keys, viewed state
+- `ui/src/FileView.tsx`: diff rows, context expansion, ctrl+click
+- `ui/src/ExplainPanel.tsx`: explain panel (one card per block, streaming)
+- `ui/src/highlight.ts`: Shiki
+- `ui/src/mock.ts`: browser-only mode fed from `ui/public/mock.json`
+
+## Design rules (product decisions, don't regress them)
+
+- **Diff range is `merge-base(base, feature)..feature`**, the same as GitHub's three-dot diff.
+- **Running bare `purr` must just work.** The feature branch defaults to the checked-out branch (HEAD if detached). The base defaults to config `base`, else `main`, else `master`. Being on the base branch itself is an error with a hint. Only committed content is reviewed.
+- **No green/red in the diff body.** That means no overlay, no `+`/`−` glyphs and no gutter bars. Added lines are untinted and removed lines are faded (opacity). Where hidden removed lines were, a neutral dashed hairline is shown. Green and red stay only in the line counts. Unchanged context lines (`.ln.ctx`) get a faint gray tint (`color-mix` of `--code-fg`) so the changes stand out.
+- **Appearance:** `appearance = dark | light | auto` in the config. The light palette lives in `:root[data-mode="light"]` in `styles.css`. Every new colour must be a CSS variable defined in both modes. Shiki tokens are coloured for one theme, so in auto mode an OS switch reloads the page.
+- **The backend sends every line of both file versions** (`Line { kind, old, new, text }`). Context expansion, full-file view and hide-removed are pure UI state and need no round trip. Don't switch to sending only hunks.
+- **Highlight whole files, not fragments.** Tokenize the full old and full new text, then map tokens back by line number, so the tokenizer state stays correct.
+- **The editor must open files at the reviewed content.** If HEAD isn't the feature commit, open from the review worktree (`~/.cache/purr/worktrees`). Never check out or modify the user's own working tree.
+- The header totals (files, +lines, −lines) are summed from the files shown, so they follow the filter. Hidden files are summed separately. Counts come from PURR's own diff (`FileDiff.counts`).
+- **Comments:** `Line.comment` marks whole-line comments. The heuristic is per language and only tracks block comments opened at the start of a line. Code with a trailing comment counts as code. Hide comments (`c`) is part of the filter logic: it hides comment lines, removes them from all counts, and hides files whose only changes are comments. Context around changes counts only visible lines.
+- **Explain is a cheap, single-shot task, not a chat.** It's triggered per section from the diff gutter (`?` button or `e` on the hovered line). The panel shows only the sections requested (the `E` / Explain button toggles it) and never explains a whole file automatically. Section rule (`ui/src/sections.ts`): a block (`FileDiff.hunks`) of ≤ `section_lines` changed code lines is explained whole; bigger blocks are explained from the hovered line, pulled back through less-indented headings within the budget. Blank and comment lines don't count. The section plus `context_lines` goes to a provider command on stdin, run in the temp dir (not the repo). The backend takes any line range (`explain(path, start, end)`).
+- **Explain output is a structured, indented walkthrough** (one plain-English line per statement, nesting mirrors the code, "Replaces:"/"Removes:" for removed code), never prose. The worked examples in `prompts/explain.md` drive the format more than the rules do. After changing the prompt, check real output with `purr --explain <file>` on a Python and a Rust change, and watch for meta-commentary and descriptions of unchanged context. Never explain comments: changed comment lines are dropped from the snippet, and changes outside the block are sent as plain context. Claude goes through the `claude -p` CLI (no API key; never read or reuse Claude Code's credentials). Ollama goes through the HTTP API of a server the user runs (`/api/generate`, streaming). purr must never start or spawn Ollama. Requests to it are serialized (`OLLAMA_LOCK`), `think` is false by default, and `num_predict` caps output. Some models think silently even with think=false, and that counts against the cap, so a cap hit with no text gets its own error. Don't set `num_ctx` unless configured: a different value makes Ollama reload the shared model.
+- All diffs are computed at startup (one `git cat-file --batch` call, parallel diffing) and kept in memory. Line counts come from PURR's own diff, so they always match the view.
+- File filters match by **suffix**. The CLI `-x` flag adds to the config `exclude` list. Filtering happens in the UI only.
+- View toggles (hide removed, wrap, full file, context) each have a config default, a CLI override where useful, and a key. Wrapping is on by default (`main.wrap`).
+- Keep the app keyboard-first. Every new action gets a key, plus a hint in the footer and in the README keys table.
+
+## Rust conventions
+
+- Do git work through `Git` in `git.rs`, using plumbing commands with `-z` output and `--no-ext-diff`, so user config can't change parsing. Don't add libgit2 or gitoxide without a reason.
+- Errors: `anyhow` internally, with `.context(...)` messages a user can act on. Tauri commands return `Result<_, String>` built with `format!("{e:#}")`.
+- **Tauri commands that do I/O must be `async` and use `spawn_blocking`.** Sync commands run on the main thread and freeze the UI.
+- Validate every path that comes from the UI against `session.files` (see `App::file`) before touching the filesystem.
+- Before printing a CLI error, check it with `purr ... ; echo $?` (errors exit 1 with a `purr:` prefix).
+- Tests: unit tests next to the code, and git behaviour tests against a temp repo (see `git.rs`). Add a test with each parser or diff change.
+
+## UI conventions
+
+- **Solid 1.x, not 2.x.** Bun may try to install `solid-js@2`. Keep it pinned to `^1.9`.
+- `FileView` is remounted per file (`<Show when={diff()} keyed>`), and its row cache relies on that. Keep it keyed.
+- Row objects are cached so `<For>` reuses DOM nodes. Don't create new line-row objects on every layout pass.
+- CSS class names are global. Line kinds use `.ln.ctx`, `.ln.add` and `.ln.del`, so don't reuse `ctx`, `add` or `del` for other components (a `.ctx` header class once broke line alignment).
+- On macOS, ctrl+click arrives as `contextmenu`, not `mousedown`. Keep both handlers in `FileView`.
+- Layout: the top bar holds the paw mark, the branch refs and the view toggles, and wraps to a second row on narrow windows. The file list and explain panel each collapse with a knob in their own header (`[` / `]`) to a 26px rail with a knob to reopen. There is no top-bar Explain button. Totals, hidden-file counts and viewed progress live in the sidebar summary. Grid columns use `minmax(0, …)`/`clamp()` so wide content never widens the window. Check UI changes at about 760px wide as well as full width.
+- Colours come from CSS variables in `styles.css`. The code area takes `--code-bg` and `--code-fg` from the active Shiki theme (`dark_theme` or `light_theme`). Check UI changes in both modes. In the mock, set `session.appearance` to `"light"`.
+
+## Verifying UI changes
+
+The window can't be screenshotted without screen recording permission. Check UI changes in a browser:
+
+```
+target/release/purr -C <repo> <feature> --json > ui/public/mock.json
+cd ui && bun run dev &
+"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --window-size=1300,820 \
+  --virtual-time-budget=4000 --screenshot=<scratch>/ui.png "http://localhost:5173/#src%2Fmain.rs"
+```
+
+The URL hash selects a file. Afterwards, stop the Vite process you started and delete `ui/public/mock.json` (it is gitignored).
+
+## Branding
+
+The paw (`ui/src/Paw.tsx`, `assets/paw.svg`, `ui/public/paw.svg`) is PURR's mark, in bean pink `#F28FAA`. The app icon is a playful white kitty paw reaching in from the bottom-right, with a grey outline (`#8C8682`) and pink beans (`#F7A6BA`), on a white tile. `src-tauri/icons/` is rendered from `assets/app-icon.svg` with headless Chrome (`--default-background-color=00000000`). After changing the SVG, re-render it at 1024 px and run `ui/node_modules/.bin/tauri icon <png> -o src-tauri/icons`. Then delete the generated `android/`, `ios/` and `Square*`/`StoreLogo` files; only the desktop icons are used. The Dock icon only appears when running from the `.app` bundle.
+
+## Environment gotchas
+
+- For in-place edits use `sed -i.bak ... && rm *.bak`, which works with both BSD and GNU sed, or Python.
+- Build demo repos for testing in the scratchpad, never inside this repo.

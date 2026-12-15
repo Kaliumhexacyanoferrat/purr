@@ -1,0 +1,61 @@
+# Copy to ~/.config/purr/config.toml (or point $PURR_CONFIG at it).
+
+# {file} and {line} are substituted. Without {file}, the path is appended.
+editor = "zed {file}:{line}"
+# editor = "code -g {file}:{line}"
+# editor = "cursor -g {file}:{line}"
+# editor = "kitty nvim +{line} {file}"   # terminal editors need a terminal wrapper
+
+# Hidden from the file list by default (toggle with `x` in the UI).
+exclude = ["_test.go", ".test.ts", ".spec.ts", ".snap", "package-lock.json", "bun.lock", "Cargo.lock"]
+
+# Base branch when none is given on the command line. Unset: main, else master.
+# base = "develop"
+
+context_lines = 3
+hide_removed = false
+# Hide comment lines (toggle with `c`). Also leaves comments out of line counts
+# and hides files whose only changes are comments.
+hide_comments = false
+# Wrap long lines (toggle with `w`; `--no-wrap` on the command line)
+wrap = true
+
+# Where ctrl+click opens files:
+#   "auto"     your checkout if the feature branch is checked out, else a review worktree
+#   "checkout" always your checkout
+#   "worktree" always a worktree at the feature commit (~/.cache/purr/worktrees)
+open_in = "auto"
+
+# "dark", "light", or "auto" (follow the OS setting)
+appearance = "dark"
+
+# Syntax themes per mode, any Shiki theme name:
+#   dark:  github-dark-default, one-dark-pro, vitesse-dark, catppuccin-mocha, ...
+#   light: github-light-default, one-light, vitesse-light, catppuccin-latte, ...
+dark_theme = "github-dark-default"
+light_theme = "github-light-default"
+
+# --- Explain panel (`e`): plain-words explanations of each changed block ----------
+[explain]
+# "claude"  your installed Claude Code (`claude -p`), using its login: no API key
+#           (note: if ANTHROPIC_API_KEY is set, claude uses that key instead)
+# "ollama"  a model on your own running Ollama server (the Ollama app or `ollama serve`),
+#           over its HTTP API. purr never starts Ollama; one request at a time.
+# "command" any program that reads the prompt on stdin and prints the answer
+provider = "claude"
+# claude: haiku / sonnet / opus (default haiku). ollama: required, see `ollama list`.
+# model = "haiku"
+# model = "qwen2.5-coder:7b"
+# command = "llm -m {model}"        # provider = "command"; {model} is substituted
+# think = false                     # ollama: keep false; thinking models get much slower
+# max_tokens = 1500                 # ollama: cap on generated tokens (silent thinking counts)
+# num_ctx = 4096                    # ollama: smaller context window = less memory
+#                                   #   (a value unlike the loaded model's makes Ollama reload it)
+# keep_alive = "30m"                # ollama: how long the server keeps the model loaded
+# url = "http://127.0.0.1:11434"    # ollama: server address
+context_lines = 10                  # unchanged lines sent either side of a block
+# prompt_file = "explain.md"        # relative to this file; start from:
+#                                   #   purr --print-explain-prompt > ~/.config/purr/explain.md
+timeout_secs = 120
+section_lines = 10                  # bigger blocks are explained from the hovered line
+open = false                        # show the panel at startup
