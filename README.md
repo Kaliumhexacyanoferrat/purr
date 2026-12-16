@@ -30,6 +30,8 @@ purr -u main                         # the branch's commits plus uncommitted cha
 purr [base-branch] [feature-branch] [-x _test.go,.snap] [-U 5] [--hide-removed] [--no-wrap] [--foreground] [-C repo]
 ```
 
+`--json` prints the session and all diffs instead of opening a window, for scripts and AI tooling.
+
 The terminal comes straight back once the window opens; errors are still printed there. Pass `--foreground` to keep the window attached (debug builds always stay attached).
 
 The base branch is the one the feature will be merged into. Without a feature branch, the checked-out branch is reviewed; without a base, it is `base` from the config, else `main`, else `master`. Run it from anywhere inside the repo.
@@ -40,21 +42,15 @@ The diff runs from the merge-base of the two branches to the feature branch, lik
 
 ## Features
 
-- **No green/red over your code.** No overlay, glyphs or gutter bars: unchanged context lines get a faint gray tint, added lines are plain, and removed lines are faded. Only removed lines' numbers are tinted red in the gutter.
-- **Dark, light or auto** (follows the OS) via `appearance` in the config, with a syntax theme for each mode.
-- **Hide removed lines** (`d`). A dashed hairline marks where lines were removed.
-- **Context you can expand.** `↓ 20` / `↑ 20` / *show all* on each collapsed section, `+`/`−` for more context everywhere, `f` for the whole file. Both full file versions are already loaded, so expanding is instant.
-- **Folder tree file list**, like GitHub's: files nested under their folders (single-child folders merged, e.g. `src/components`). Click a folder to collapse it; `j`/`k` follow the tree order and open collapsed folders.
-- **Follows new commits.** When the window regains focus (say, after committing in your editor), purr checks whether the base or feature branch moved and reloads only the files that changed, keeping your place in the current file. Viewed marks stay on files whose content didn't change. Press `r` to check now.
-- **Find in file** (`⌘F`). Highlights matches in the lines shown (case-insensitive unless you type a capital) and counts matches in collapsed lines separately; `f` shows the whole file.
-- **Resizable file list.** Drag its right edge if long names don't fit; double-click the edge to reset.
-- **Filter files by suffix.** From config, `-x`, or the box at the top of the sidebar. The box is remembered per repository; `-x` suffixes are added on top of it.
-- **Totals follow the filters.** The sidebar summary shows files and lines added/removed for the files shown, plus what the filters hide.
-- **Ctrl/⌘+click any line** (or `o`) to open it in your editor. If the feature branch isn't checked out, purr opens the file from a worktree at the feature commit, so line numbers always match.
-- **Viewed checkboxes** (`v`), remembered per change: a file becomes unviewed when either side of its diff changes (new commits on the branch, or a different base it is compared against).
-- **Hide comments** (`c`). Hides whole-line comments (detected per language). This also feeds the filters: comment lines leave the line counts, and files whose only changes are comments are hidden.
-- **Explain.** Hover a changed line and press `e` (or click the `[e]xplain` hint at its right edge) to get a structured, indented plain-English walkthrough of that section in the right panel, written for a programmer who doesn't know the language. A block of up to 10 changed lines is explained whole. Bigger blocks are explained from the hovered line, pulled back to its enclosing headings (`def`, `for`, `if`). Hovering a card highlights its lines. Comment lines are never sent, as changes or as context, and don't count towards the section size or the context. The panel collapses with its **›** knob (or `]`). Each section plus 10 lines of context goes to a small model: your installed Claude Code (`claude -p --model haiku`, no API key), a local Ollama model, or any command. Comments are never explained. Answers are cached on disk. `purr --explain <file>` explains a whole file in the terminal.
-- `--json` prints the session and all diffs, for scripts and AI tooling.
+- **No green/red over your code.** No overlay, glyphs or gutter bars: unchanged context lines get a faint gray tint, added lines are plain, removed lines are faded, and only removed lines' numbers are red. Hide removed lines entirely with `d`; a dashed hairline marks where they were.
+- **Context on demand.** Each collapsed section shows how many unmodified lines it hides and where the code below it lives (`routes.get › forEach`). Expand it 20 lines at a time with the `↓` / `↑` next to the line numbers, or all at once; `+`/`−` changes context everywhere and `f` shows the whole file. Both file versions are already loaded, so it's instant.
+- **Explain.** Hover a changed line and press `e` for a structured, indented plain-English walkthrough of that section, written for a programmer who doesn't know the language. A block of up to 10 changed lines is explained whole; bigger blocks from the hovered line, pulled back to its enclosing `def` / `for` / `if`. Comments are never sent. It runs on your installed Claude Code (`claude -p --model haiku`, no API key), a local Ollama model, or any command, and answers are cached on disk. `purr --explain <file>` does a whole file in the terminal.
+- **Hide comments** (`c`). Whole-line comments (detected per language) leave the view and the line counts, and files whose only changes are comments drop out of the list.
+- **Filter files by suffix** (tests, snapshots, lockfiles) from the config, `-x`, or the sidebar box, remembered per repository. Totals follow the filters, and `x` shows what's hidden.
+- **Follows new commits.** When the window regains focus (or on `r`), purr reloads only the files that changed and keeps your place.
+- **Viewed marks per change** (`v`): a file becomes unviewed when its diff changes, through new commits or a different base.
+- **Opens your editor at the reviewed code** (`o` or Ctrl/⌘+click). If the feature branch isn't checked out, it opens a worktree at the feature commit, so line numbers always match.
+- **Find in file** (`⌘F`), counting matches in collapsed lines too.
 
 ## Keys
 
@@ -77,7 +73,7 @@ The diff runs from the merge-base of the two branches to the feature branch, lik
 
 ## Config
 
-`~/.config/purr/config.toml`. See [`purr.example.toml`](purr.example.toml).
+`~/.config/purr/config.toml`. See [`purr.example.toml`](purr.example.toml) for every option, including `appearance = "dark" | "light" | "auto"` and the editor command.
 
 ### Explain
 
@@ -112,14 +108,14 @@ Other platforms, or a plain binary without an app bundle:
 
 ```
 make install                                   # builds UI + installs ~/.cargo/bin/purr
-make dev REPO=~/code/project ARGS="my-branch main"   # hot-reloading UI
+make dev REPO=~/code/project ARGS="main my-branch"   # hot-reloading UI
 make test
 ```
 
 To work on the UI in a plain browser, without Tauri, dump a session and run Vite:
 
 ```
-purr my-branch main --json > ui/public/mock.json && cd ui && bun run dev   # open localhost:5173
+purr main my-branch --json > ui/public/mock.json && cd ui && bun run dev   # open localhost:5173
 ```
 
 ## Layout
@@ -132,13 +128,15 @@ src-tauri/src/
   diff.rs     merged full-file diff (similar, patience)
   editor.rs   editor command templating + launch
   comments.rs whole-line comment detection per language
-  explain.rs  explain prompt, providers (claude / ollama / command), disk cache
-src-tauri/prompts/explain.md   the explain prompt
-  config.rs   rc file
+  explain.rs  explain providers (claude / ollama / command), disk cache
+  config.rs   ~/.config/purr/config.toml
+src-tauri/prompts/   the explain prompts (explain.md, explain-short.md)
 ui/src/
   App.tsx     layout, file list, filters, keys, viewed state
   tree.ts     folder tree for the file list
   FileView.tsx  diff rendering, context expansion, ctrl+click
+  scope.ts    scope breadcrumb on collapsed sections
+  search.ts   find in file
   ExplainPanel.tsx  right-hand explain panel
   Paw.tsx       the paw mark (also assets/paw.svg, assets/app-icon.svg → src-tauri/icons/icon.png)
   highlight.ts  Shiki syntax highlighting (whole-file, both sides)
