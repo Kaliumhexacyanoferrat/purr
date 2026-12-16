@@ -35,6 +35,10 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; background: var(--bg); color: var(--fg); }
+/* An app window, not a page: no macOS rubber-band bounce of the whole window, and a
+   panel that hits its end (or can't scroll) doesn't pass the scroll on to the page. */
+html, body { overflow: hidden; overscroll-behavior: none; }
+.code-scroll, .files, .explain-body { overscroll-behavior: contain; }
 button { white-space: nowrap; font: inherit; color: var(--fg); background: var(--hover); border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
 button:hover { border-color: var(--dim); }
 button.on { background: var(--sel); border-color: var(--accent); color: var(--fg); }
@@ -95,9 +99,12 @@ aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px 
 .stat { font-size: 11px; }
 .a { color: var(--add); } .r { color: var(--del); }
 
-main { overflow: auto; background: var(--code-bg); min-width: 0; }
-.filehead { position: sticky; top: 0; left: 0; z-index: 2; display: flex; align-items: center; gap: 10px; height: var(--head-h); padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--border); }
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--code-bg); }
+.code-scroll { flex: 1; min-height: 0; overflow: auto; }
+.filehead { flex-shrink: 0; display: flex; align-items: center; gap: 10px; height: var(--head-h); padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .filehead .spacer { flex: 1; }
+.filehead .path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filehead > :not(.path) { flex-shrink: 0; }
 .viewed-toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .notice { padding: 24px; color: var(--dim); }
 .notice.err { color: var(--del); }

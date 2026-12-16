@@ -70,7 +70,10 @@ struct Session {
     base_sha: String,
     merge_base: String,
     files: Vec<ChangedFile>,
+    /// Config `exclude` plus `-x`; the UI starts from this unless it remembered a filter.
     exclude: Vec<String>,
+    /// Just the `-x` suffixes, added on top of a remembered filter.
+    cli_exclude: Vec<String>,
     context_lines: usize,
     hide_removed: bool,
     wrap: bool,
@@ -290,10 +293,12 @@ fn prepare(cli: &Cli) -> anyhow::Result<App> {
     }
     let (merge_base, files, diffs) = compute_review(&git, &base_sha, &feature_sha)?;
 
+    let cli_exclude: Vec<String> =
+        cli.exclude.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(String::from).collect();
     let mut exclude = config.exclude.clone();
-    for x in cli.exclude.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
-        if !exclude.iter().any(|e| e == x) {
-            exclude.push(x.to_string());
+    for x in &cli_exclude {
+        if !exclude.contains(x) {
+            exclude.push(x.clone());
         }
     }
 
@@ -307,6 +312,7 @@ fn prepare(cli: &Cli) -> anyhow::Result<App> {
         merge_base,
         files,
         exclude,
+        cli_exclude,
         context_lines: cli.context.unwrap_or(config.context_lines),
         hide_removed: cli.hide_removed || config.hide_removed,
         wrap: config.wrap && !cli.no_wrap,
@@ -484,7 +490,7 @@ mod tests {
         let (merge_base, files, diffs) = compute_review(&git, &base_sha, &feature_sha).unwrap();
         let session = Session {
             repo_root: String::new(), repo_name: String::new(), feature: "feature".into(), base: "main".into(),
-            feature_sha, base_sha, merge_base, files, exclude: vec![], context_lines: 3, hide_removed: false,
+            feature_sha, base_sha, merge_base, files, exclude: vec![], cli_exclude: vec![], context_lines: 3, hide_removed: false,
             wrap: true, hide_comments: false, appearance: config::Appearance::Dark, dark_theme: String::new(),
             light_theme: String::new(), editor: String::new(), explain_label: String::new(), explain_open: false,
             explain_section_lines: 10,

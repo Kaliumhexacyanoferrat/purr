@@ -42,7 +42,18 @@ function Review(props: { s: Session }) {
   const [mergeBase, setMergeBase] = createSignal(s.merge_base);
 
   // --- file filtering -------------------------------------------------------
-  const [excludeText, setExcludeText] = createSignal(s.exclude.join(", "));
+  // The filter box is remembered per repo; without a saved value it starts from config
+  // `exclude` + `-x`. Suffixes given with `-x` this time are added to a saved value too.
+  const filterKey = `purr:filter:${s.repo_root}`;
+  const savedFilter = localStorage.getItem(filterKey);
+  const initialFilter = () => {
+    if (savedFilter == null) return s.exclude.join(", ");
+    const have = savedFilter.split(",").map((x) => x.trim()).filter(Boolean);
+    const extra = s.cli_exclude.filter((x) => !have.includes(x));
+    return [savedFilter.trim(), ...extra].filter(Boolean).join(", ");
+  };
+  const [excludeText, setExcludeText] = createSignal(initialFilter());
+  createEffect(on(excludeText, (t) => localStorage.setItem(filterKey, t), { defer: true }));
   const suffixes = createMemo(() => excludeText().split(",").map((x) => x.trim()).filter(Boolean));
   const isExcluded = (f: ChangedFile) => suffixes().some((x) => f.path.endsWith(x));
   const [showExcluded, setShowExcluded] = createSignal(false);
@@ -185,7 +196,7 @@ function Review(props: { s: Session }) {
   };
   const [diff, setDiff] = createSignal<FileDiff | null>(null);
   const [diffError, setDiffError] = createSignal<string | null>(null);
-  let mainEl!: HTMLElement;
+  let mainEl!: HTMLDivElement; // the code scroller (below the file header)
   createEffect(
     on(selected, (path) => {
       setDiff(null);
@@ -209,8 +220,7 @@ function Review(props: { s: Session }) {
   // Checked when the window regains focus (e.g. after committing in your editor) and on `r`.
   // Only files whose content changed are reloaded; explanations of other files stay.
   type Anchor = { line: number; side: "new" | "old"; offset: number };
-  const bodyTop = () =>
-    mainEl.getBoundingClientRect().top + (mainEl.querySelector(".filehead")?.getBoundingClientRect().height ?? 0);
+  const bodyTop = () => mainEl.getBoundingClientRect().top;
   const lineRows = () => [...mainEl.querySelectorAll<HTMLElement>(".ln[data-i]")];
   const scrollAnchor = (): Anchor | null => {
     const d = diff();
@@ -232,6 +242,58 @@ function Review(props: { s: Session }) {
       const el = rows.find((e) => +e.dataset.i! >= (i < 0 ? d.lines.length : i)) ?? rows[rows.length - 1];
       if (el) mainEl.scrollTop += el.getBoundingClientRect().top - bodyTop() - a.offset;
     });
+
+  // --- keep your place when the code column changes width -----------------------
+  // Opening a panel, dragging the sidebar or resizing the window re-wraps lines, which
+  // would shift the code. WebKit has no scroll anchoring, so do it by hand: remember the
+  // hovered line (else the top visible one) and its offset, and restore it on resize.
+  let place: { i: number; offset: number } | null = null;
+  let observedWidth = 0; // the width `place` belongs to; updated by the ResizeObserver
+  const capturePlace = () => {
+    if (!diff()) return void (place = null);
+    // The width changed and the observer hasn't restored yet: whatever is under the
+    // cursor now (a new hovered line) is the shifted layout, not your place.
+    if (mainEl.clientWidth !== observedWidth) return;
+    const top = bodyTop(), bottom = mainEl.getBoundingClientRect().bottom;
+    const h = hoverLine();
+    let el = h != null ? mainEl.querySelector<HTMLElement>(`.ln[data-i="${h}"]`) : null;
+    const r = el?.getBoundingClientRect();
+    if (!r || r.bottom <= top || r.top >= bottom) {
+      const m = mainEl.getBoundingClientRect();
+      el = document.elementFromPoint(m.left + m.width / 2, top + 2)?.closest<HTMLElement>(".ln[data-i]") ?? null;
+    }
+    place = el ? { i: +el.dataset.i!, offset: el.getBoundingClientRect().top - top } : null;
+  };
+  const restorePlace = () => {
+    const el = place && mainEl.querySelector<HTMLElement>(`.ln[data-i="${place.i}"]`);
+    if (el) mainEl.scrollTop += el.getBoundingClientRect().top - bodyTop() - place!.offset;
+  };
+  let captureQueued = false;
+  const queueCapture = () => {
+    if (captureQueued) return;
+    captureQueued = true;
+    requestAnimationFrame(() => ((captureQueued = false), capturePlace()));
+  };
+  createEffect(on([diff, hoverLine], () => queueCapture(), { defer: true }));
+  onMount(() => {
+    mainEl.addEventListener("scroll", queueCapture, { passive: true });
+    observedWidth = mainEl.clientWidth;
+    // Runs after layout, before paint: the shift is never seen.
+    const ro = new ResizeObserver(() => {
+      if (mainEl.clientWidth === observedWidth) return;
+      observedWidth = mainEl.clientWidth;
+      restorePlace();
+    });
+    ro.observe(mainEl);
+    onCleanup(() => ro.disconnect());
+  });
+
+  /** Toggle wrapping without losing your place. */
+  const toggleWrap = () => {
+    capturePlace();
+    setWrap((v) => !v);
+    restorePlace();
+  };
 
   let refreshing = false;
   const refresh = async (manual = false) => {
@@ -325,7 +387,7 @@ function Review(props: { s: Session }) {
       case "k": move(-1); break;
       case "d": setHideRemoved((v) => !v); break;
       case "f": setFullFile((v) => !v); break;
-      case "w": setWrap((v) => !v); break;
+      case "w": toggleWrap(); break;
       case "e": {
         const i = hoverLine();
         if (i != null && canExplain(i)) explainLine(i);
@@ -385,7 +447,7 @@ function Review(props: { s: Session }) {
           <button classList={{ on: hideRemoved() }} onClick={() => setHideRemoved((v) => !v)} title="d">
             Hide removed
           </button>
-          <button classList={{ on: wrap() }} onClick={() => setWrap((v) => !v)} title="w">
+          <button classList={{ on: wrap() }} onClick={toggleWrap} title="w">
             Wrap
           </button>
           <button classList={{ on: fullFile() }} onClick={() => setFullFile((v) => !v)} title="f">
@@ -518,7 +580,7 @@ function Review(props: { s: Session }) {
         </aside>
         </Show>
 
-        <main ref={mainEl} classList={{ wrap: wrap() }}>
+        <main classList={{ wrap: wrap() }}>
           <Show when={current()}>
             {(f) => (
               <div class="filehead">
@@ -544,6 +606,8 @@ function Review(props: { s: Session }) {
               </div>
             )}
           </Show>
+          {/* Only the code scrolls; the file header above stays put. */}
+          <div class="code-scroll" ref={mainEl}>
           <Show when={diffError()}>
             <div class="notice err">{diffError()}</div>
           </Show>
@@ -573,6 +637,7 @@ function Review(props: { s: Session }) {
               )
             }
           </Show>
+          </div>
         </main>
         <Show
           when={explainOpen()}

@@ -43,7 +43,7 @@ The diff runs from the merge-base of the two branches to the feature branch, lik
 - **Folder tree file list**, like GitHub's: files nested under their folders (single-child folders merged, e.g. `src/components`). Click a folder to collapse it; `j`/`k` follow the tree order and open collapsed folders.
 - **Follows new commits.** When the window regains focus (say, after committing in your editor), purr checks whether the base or feature branch moved and reloads only the files that changed, keeping your place in the current file. Viewed marks stay on files whose content didn't change. Press `r` to check now.
 - **Resizable file list.** Drag its right edge if long names don't fit; double-click the edge to reset.
-- **Filter files by suffix.** From config, `-x`, or the box at the top of the sidebar.
+- **Filter files by suffix.** From config, `-x`, or the box at the top of the sidebar. The box is remembered per repository; `-x` suffixes are added on top of it.
 - **Totals follow the filters.** The sidebar summary shows files and lines added/removed for the files shown, plus what the filters hide.
 - **Ctrl/⌘+click any line** (or `o`) to open it in your editor. If the feature branch isn't checked out, purr opens the file from a worktree at the feature commit, so line numbers always match.
 - **Viewed checkboxes** (`v`), remembered per file content: a file becomes unviewed when it changes.

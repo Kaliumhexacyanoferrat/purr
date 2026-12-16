@@ -23,6 +23,7 @@ export type Session = {
   merge_base: string;
   files: ChangedFile[];
   exclude: string[];
+  cli_exclude: string[];
   context_lines: number;
   hide_removed: boolean;
   wrap: boolean;
