@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSelector, createSignal, For, on, Show, 
 import type { FileDiff } from "./types";
 import type { Range } from "./sections";
 import { langFor, tokenize, type Tok } from "./highlight";
+import { scopeAt } from "./scope";
 
 const STEP = 20;
 const MAX_HIGHLIGHT_LINES = 20000;
@@ -136,6 +137,30 @@ export default function FileView(props: {
       return { ...p, [key]: { ...cur, [side]: cur[side] + by } };
     });
 
+  // Expand arrows live in the control column of the lines next to each gap:
+  // ↓ on the line above (shows more below it), ↑ on the line below.
+  type Ctl = { key: number; n: number };
+  const controls = createMemo(() => {
+    const down = new Map<number, Ctl>(), up = new Map<number, Ctl>();
+    const R = rows();
+    R.forEach((r, k) => {
+      if (r.t !== "gap") return;
+      const n = Math.min(STEP, r.hidden);
+      const prev = R[k - 1], next = R[k + 1];
+      if (!r.atStart && prev?.t === "line") down.set(prev.i, { key: r.key, n });
+      if (!r.atEnd && next?.t === "line") up.set(next.i, { key: r.key, n });
+    });
+    return { down, up };
+  });
+
+  // Line-number columns are as wide as the file's longest number (at least 3 digits).
+  const digits = createMemo(() => {
+    const L = lines();
+    let max = 0;
+    for (const l of L) max = Math.max(max, l.old ?? 0, l.new ?? 0);
+    return String(Math.max(3, String(max).length));
+  });
+
   const tokensFor = (i: number): Tok[] | undefined => {
     const t = toks();
     const l = lines()[i];
@@ -162,11 +187,11 @@ export default function FileView(props: {
   };
 
   return (
-    <div class="diff" onMouseLeave={() => hover(null)}>
+    <div class="diff" style={{ "--digits": digits() }} onMouseLeave={() => hover(null)}>
       <For each={rows()}>
         {(r) =>
           r.t === "gap" ? (
-            <Gap row={r} onExpand={expand} />
+            <Gap row={r} diff={props.diff} onExpand={expand} />
           ) : (
             (() => {
               const l = lines()[r.i];
@@ -182,6 +207,22 @@ export default function FileView(props: {
                   onMouseEnter={() => hover(r.i)}
                   onContextMenu={onContextMenu(r.i)}
                 >
+                  <span class="cc" onMouseDown={(e) => e.stopPropagation()}>
+                    <Show when={controls().down.get(r.i)}>
+                      {(c) => (
+                        <button class="down" title="Show more lines below" onClick={() => expand(c().key, "top", STEP)}>
+                          ↓ {c().n}
+                        </button>
+                      )}
+                    </Show>
+                    <Show when={controls().up.get(r.i)}>
+                      {(c) => (
+                        <button class="up" title="Show more lines above" onClick={() => expand(c().key, "bottom", STEP)}>
+                          ↑ {c().n}
+                        </button>
+                      )}
+                    </Show>
+                  </span>
                   <span class="no">{l.old ?? ""}</span>
                   <span class="no">{l.new ?? ""}</span>
                   <span class="mk" />
@@ -214,25 +255,21 @@ export default function FileView(props: {
   );
 }
 
-function Gap(props: { row: GapRow; onExpand: (key: number, side: keyof Expansion, by: number) => void }) {
+function Gap(props: { row: GapRow; diff: FileDiff; onExpand: (key: number, side: keyof Expansion, by: number) => void }) {
   const hidden = () => props.row.hidden;
-  const step = () => Math.min(STEP, hidden());
+  // Where the code below the gap lives (the hidden lines' scope when nothing follows).
+  const scope = () => scopeAt(props.diff, props.row.atEnd ? props.row.start : props.row.end);
   return (
     <div class="gap">
       <div class="gap-inner">
-        <Show when={!props.row.atStart}>
-          <button title="Show more lines below the previous change" onClick={() => props.onExpand(props.row.key, "top", STEP)}>
-            ↓ {step()}
-          </button>
-        </Show>
-        <Show when={!props.row.atEnd}>
-          <button title="Show more lines above the next change" onClick={() => props.onExpand(props.row.key, "bottom", STEP)}>
-            ↑ {step()}
-          </button>
-        </Show>
-        <button class="all" onClick={() => props.onExpand(props.row.key, "top", props.row.end - props.row.start)}>
-          {hidden()} unchanged line{hidden() === 1 ? "" : "s"}: show all
+        <button
+          class="all"
+          title={`Show all ${hidden()} unmodified line${hidden() === 1 ? "" : "s"}`}
+          onClick={() => props.onExpand(props.row.key, "top", props.row.end - props.row.start)}
+        >
+          show all unmodified line{hidden() === 1 ? "" : "s"} ({hidden()})
         </button>
+        <span class="scope" title={scope()}>{scope()}</span>
       </div>
     </div>
   );

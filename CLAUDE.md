@@ -35,6 +35,7 @@ Use **bun** for the UI (not npm or yarn). Use `cargo` from the workspace root.
 - `ui/src/ExplainPanel.tsx`: explain panel (one card per block, streaming)
 - `ui/src/search.ts`: find in file (`⌘F`). Matches the `.code` text of rendered rows and paints them with the CSS Custom Highlight API (`::highlight(find)`, `find-current`), so row DOM is never modified. A `MutationObserver` on the code scroller recomputes when rows re-render (file switch, expansion, Shiki tokens arriving). Matches in collapsed lines are only counted
 - `ui/src/highlight.ts`: Shiki
+- `ui/src/scope.ts`: scope breadcrumb at the right of each gap bar (`routes.get › forEach`, `.` at top level). Found by indentation (each less-indented line above opens an enclosing block), with a short name taken from each heading line. It names the code below the gap, or the hidden lines when nothing follows
 - `ui/src/mock.ts`: browser-only mode fed from `ui/public/mock.json`
 
 ## Design rules (product decisions, don't regress them)
