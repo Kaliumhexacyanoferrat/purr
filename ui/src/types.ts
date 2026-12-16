@@ -21,6 +21,8 @@ export type Session = {
   feature_sha: string;
   base_sha: string;
   merge_base: string;
+  /** Reviewing the working tree (`purr -u`); feature_sha is then a tree id. */
+  uncommitted: boolean;
   files: ChangedFile[];
   exclude: string[];
   cli_exclude: string[];

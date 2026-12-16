@@ -25,6 +25,8 @@ Expand any collapsed section, change the context size with `+`/`−`, or switch 
 ```
 purr                                 # review the checked-out branch against main
 purr develop                         # review the checked-out branch against develop
+purr -u                              # review uncommitted changes (untracked files included) against HEAD
+purr -u main                         # the branch's commits plus uncommitted changes, against main
 purr [base-branch] [feature-branch] [-x _test.go,.snap] [-U 5] [--hide-removed] [--no-wrap] [--foreground] [-C repo]
 ```
 
@@ -33,6 +35,8 @@ The terminal comes straight back once the window opens; errors are still printed
 The base branch is the one the feature will be merged into. Without a feature branch, the checked-out branch is reviewed; without a base, it is `base` from the config, else `main`, else `master`. Run it from anywhere inside the repo.
 
 The diff runs from the merge-base of the two branches to the feature branch, like GitHub's "Files changed" tab.
+
+`-u` / `--uncommitted` (alias `--untracked`) reviews the working tree instead of a commit: staged and unstaged edits plus untracked files, minus anything `.gitignore`d. It compares against HEAD, or against the merge-base with a base branch you name. purr never touches your index; it snapshots the files through a temporary copy of it. Refresh (window focus or `r`) picks up new edits as well as new commits.
 
 ## Features
 

@@ -33,7 +33,10 @@ pub struct ChangedFile {
 }
 
 fn run_in(dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
-    let mut cmd = Command::new("git");
+    run_cmd(Command::new("git"), dir, args)
+}
+
+fn run_cmd(mut cmd: Command, dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
     if let Some(d) = dir {
         cmd.arg("-C").arg(d);
     }
@@ -85,6 +88,33 @@ impl Git {
 
     pub fn head(&self) -> Option<String> {
         self.run_str(&["rev-parse", "HEAD"]).ok()
+    }
+
+    /// Snapshot the working tree as a tree object: tracked files as they are on
+    /// disk plus untracked files that aren't ignored. Works on a throwaway copy
+    /// of the index, so the user's index and files are never touched (the blobs
+    /// land in the object store as loose objects, like `git stash` does).
+    pub fn worktree_tree(&self) -> Result<String> {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let index = PathBuf::from(self.run_str(&["rev-parse", "--git-path", "index"])?);
+        let index = if index.is_absolute() { index } else { self.root.join(index) };
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = std::env::temp_dir().join(format!("purr-index-{}-{n}", std::process::id()));
+        // Starting from the real index keeps git's stat cache, so only changed files are hashed.
+        if index.exists() {
+            std::fs::copy(&index, &tmp).context("cannot copy the git index")?;
+        }
+        let with_index = |args: &[&str]| -> Result<Vec<u8>> {
+            let mut cmd = Command::new("git");
+            cmd.env("GIT_INDEX_FILE", &tmp);
+            run_cmd(cmd, Some(&self.root), args)
+        };
+        let tree = with_index(&["add", "-A", "--", "."])
+            .and_then(|_| with_index(&["write-tree"]))
+            .map(|out| String::from_utf8_lossy(&out).trim().to_string())
+            .context("cannot snapshot the working tree");
+        let _ = std::fs::remove_file(&tmp);
+        tree
     }
 
     /// Read many blobs through one `git cat-file --batch` process.
@@ -240,5 +270,38 @@ mod tests {
         assert_eq!(std::fs::read_to_string(wt.join("a.txt")).unwrap(), "one\n");
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn worktree_snapshot_leaves_index_alone() {
+        let repo = std::env::temp_dir().join(format!("purr-wt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        sh(&repo, &["init", "-q", "-b", "main"]);
+        sh(&repo, &["config", "user.email", "t@t"]);
+        sh(&repo, &["config", "user.name", "t"]);
+        std::fs::write(repo.join(".gitignore"), "*.log\n").unwrap();
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        std::fs::write(repo.join("gone.txt"), "bye\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-qm", "base"]);
+
+        std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+        std::fs::remove_file(repo.join("gone.txt")).unwrap();
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        std::fs::write(repo.join("sub/new.txt"), "fresh\n").unwrap();
+        std::fs::write(repo.join("debug.log"), "ignored\n").unwrap();
+        let status = sh(&repo, &["status", "--porcelain"]);
+
+        let git = Git { root: repo.clone() };
+        let tree = git.worktree_tree().unwrap();
+        let files = git.changed_files(&git.rev_parse("HEAD").unwrap(), &tree).unwrap();
+        let summary: Vec<_> = files.iter().map(|f| (f.status.as_str(), f.path.as_str())).collect();
+        assert_eq!(summary, [("M", "a.txt"), ("D", "gone.txt"), ("A", "sub/new.txt")]);
+        assert_eq!(git.blobs([files[2].new_blob.as_deref().unwrap()]).unwrap().into_values().next().unwrap(), b"fresh\n");
+        assert_eq!(sh(&repo, &["status", "--porcelain"]), status, "index untouched");
+        assert_eq!(git.worktree_tree().unwrap(), tree, "stable when nothing changed");
+
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }

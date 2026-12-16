@@ -289,14 +289,29 @@ function Review(props: { s: Session }) {
     const el = place && mainEl.querySelector<HTMLElement>(`.ln[data-i="${place.i}"]`);
     if (el) mainEl.scrollTop += el.getBoundingClientRect().top - bodyTop() - place!.offset;
   };
-  let captureQueued = false;
+  // Captured once scrolling or hovering settles, not per frame: on big files the
+  // lookup forces layout and hit testing of every row, which made scrolling stutter.
+  // A key or click (which may change the width) flushes a pending capture first.
+  let captureTimer = 0;
   const queueCapture = () => {
-    if (captureQueued) return;
-    captureQueued = true;
-    requestAnimationFrame(() => ((captureQueued = false), capturePlace()));
+    clearTimeout(captureTimer);
+    captureTimer = window.setTimeout(() => ((captureTimer = 0), capturePlace()), 120);
+  };
+  const flushCapture = () => {
+    if (!captureTimer) return;
+    clearTimeout(captureTimer);
+    captureTimer = 0;
+    capturePlace();
   };
   createEffect(on([diff, hoverLine], () => queueCapture(), { defer: true }));
   onMount(() => {
+    window.addEventListener("keydown", flushCapture, { capture: true });
+    window.addEventListener("pointerdown", flushCapture, { capture: true });
+    onCleanup(() => {
+      clearTimeout(captureTimer);
+      window.removeEventListener("keydown", flushCapture, { capture: true });
+      window.removeEventListener("pointerdown", flushCapture, { capture: true });
+    });
     mainEl.addEventListener("scroll", queueCapture, { passive: true });
     observedWidth = mainEl.clientWidth;
     // Runs after layout, before paint: the shift is never seen.
@@ -434,7 +449,8 @@ function Review(props: { s: Session }) {
         );
       }
       const n = changed.size;
-      say(`Updated to ${s.feature} @${short(next.feature_sha)}: ${n} file${n === 1 ? "" : "s"} changed`);
+      const files = `${n} file${n === 1 ? "" : "s"} changed`;
+      say(s.uncommitted ? `Working tree updated: ${files}` : `Updated to ${s.feature} @${short(next.feature_sha)}: ${files}`);
     } catch (e) {
       if (manual) say(String(e), true);
     } finally {
@@ -472,7 +488,7 @@ function Review(props: { s: Session }) {
   const openLine = (line: number) => {
     const f = current();
     if (!f) return;
-    if (f.status === "D") return say("File was deleted on the feature branch", true);
+    if (f.status === "D") return say(s.uncommitted ? "File was deleted in the working tree" : "File was deleted on the feature branch", true);
     invoke<string>("open_in_editor", { path: f.path, line }).then((m) => say(m), (e) => say(String(e), true));
   };
   const firstChange = () => diff()?.lines.find((l) => l.kind !== "ctx")?.new ?? 1;
@@ -547,7 +563,9 @@ function Review(props: { s: Session }) {
             <Paw size={18} />
           </span>
           <span class="repo">{s.repo_name}</span>
-          <span class="ref">{s.feature}</span>
+          <span class="ref" title={s.uncommitted ? "uncommitted changes (purr -u), untracked files included" : undefined}>
+            {s.feature}
+          </span>
           <span class="dim">←</span>
           <span class="ref">{s.base}</span>
           <span class="dim mono" title="merge-base">@{short(mergeBase())}</span>

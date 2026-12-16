@@ -29,6 +29,10 @@ struct Cli {
     base: Option<String>,
     /// Branch (or any revision) under review [default: the checked-out branch]
     feature: Option<String>,
+    /// Review uncommitted work: the working tree (untracked files included,
+    /// ignored ones not) against HEAD, or against the merge-base with BASE if given
+    #[arg(short = 'u', long, visible_alias = "untracked")]
+    uncommitted: bool,
     /// Hide files whose path ends with SUFFIX (repeatable or comma separated)
     #[arg(short = 'x', long = "exclude", value_name = "SUFFIX", value_delimiter = ',')]
     exclude: Vec<String>,
@@ -66,9 +70,12 @@ struct Session {
     repo_name: String,
     feature: String,
     base: String,
+    /// In uncommitted mode, the tree id of the working-tree snapshot.
     feature_sha: String,
     base_sha: String,
     merge_base: String,
+    /// Reviewing the working tree rather than a commit (`--uncommitted`).
+    uncommitted: bool,
     files: Vec<ChangedFile>,
     /// Config `exclude` plus `-x`; the UI starts from this unless it remembered a filter.
     exclude: Vec<String>,
@@ -94,6 +101,8 @@ struct App {
     /// The refs under review, as given (branch names follow new commits).
     base_ref: String,
     feature_ref: String,
+    /// The feature side is the working tree, not `feature_ref`.
+    uncommitted: bool,
     /// Swapped as a whole by `refresh` when either ref moves.
     review: RwLock<Arc<Review>>,
     refreshing: Mutex<()>,
@@ -112,18 +121,25 @@ impl App {
         self.review.read().unwrap().clone()
     }
 
-    /// Re-read both refs; if either moved, recompute the review and return the
-    /// new session. `None` means nothing changed.
+    /// Re-read both refs (and in uncommitted mode, the working tree); if
+    /// anything moved, recompute the review and return the new session. `None`
+    /// means nothing changed.
     fn refresh(&self) -> anyhow::Result<Option<Session>> {
         let _one_at_a_time = self.refreshing.lock().unwrap();
         let cur = self.review();
-        let feature_sha = self.git.rev_parse(&self.feature_ref)?;
-        let base_sha = self.git.rev_parse(&self.base_ref)?;
-        if feature_sha == cur.session.feature_sha && base_sha == cur.session.base_sha {
+        let t = resolve(&self.git, &self.base_ref, &self.feature_ref, self.uncommitted)?;
+        let s = &cur.session;
+        if (&t.base_sha, &t.feature_sha, &t.merge_base) == (&s.base_sha, &s.feature_sha, &s.merge_base) {
             return Ok(None);
         }
-        let (merge_base, files, diffs) = compute_review(&self.git, &base_sha, &feature_sha)?;
-        let session = Session { feature_sha, base_sha, merge_base, files, ..cur.session.clone() };
+        let (files, diffs) = compute_review(&self.git, &t.merge_base, &t.feature_sha)?;
+        let session = Session {
+            feature_sha: t.feature_sha,
+            base_sha: t.base_sha,
+            merge_base: t.merge_base,
+            files,
+            ..cur.session.clone()
+        };
         *self.review.write().unwrap() = Arc::new(Review { session: session.clone(), diffs });
         Ok(Some(session))
     }
@@ -214,11 +230,13 @@ async fn open_in_editor(state: State<'_, AppState>, path: String, line: u32) -> 
         review.file(&path)?;
         let sha = &review.session.feature_sha;
         let checked_out = app.git.head().as_deref() == Some(sha.as_str());
-        let use_worktree = match app.config.open_in {
-            OpenIn::Checkout => false,
-            OpenIn::Worktree => true,
-            OpenIn::Auto => !checked_out,
-        };
+        // The working tree is the reviewed content in uncommitted mode.
+        let use_worktree = !app.uncommitted
+            && match app.config.open_in {
+                OpenIn::Checkout => false,
+                OpenIn::Worktree => true,
+                OpenIn::Auto => !checked_out,
+            };
         let (dir, place) = if use_worktree {
             (app.git.ensure_worktree(sha)?, "review worktree (feature branch is not checked out)")
         } else {
@@ -274,24 +292,34 @@ fn prepare(cli: &Cli) -> anyhow::Result<App> {
     }
     let config = config::load()?;
     let git = Git::discover()?;
+    if cli.uncommitted && cli.feature.is_some() {
+        anyhow::bail!("--uncommitted reviews the working tree; drop the feature branch: purr -u [base]");
+    }
     let feature = match &cli.feature {
         Some(f) => f.clone(),
+        None if cli.uncommitted => "working tree".into(),
         None => git.current_branch().unwrap_or_else(|| "HEAD".into()),
     };
-    let base = match cli.base.clone().or_else(|| config.base.clone()) {
+    let base = match cli.base.clone() {
         Some(b) => b,
-        None => ["main", "master"]
-            .into_iter()
-            .find(|b| git.rev_parse(b).is_ok())
-            .context("no `main` or `master` branch; pass the base branch: purr <base> [feature]")?
-            .to_string(),
+        None if cli.uncommitted => "HEAD".into(),
+        None => match config.base.clone() {
+            Some(b) => b,
+            None => ["main", "master"]
+                .into_iter()
+                .find(|b| git.rev_parse(b).is_ok())
+                .context("no `main` or `master` branch; pass the base branch: purr <base> [feature]")?
+                .to_string(),
+        },
     };
-    let feature_sha = git.rev_parse(&feature)?;
-    let base_sha = git.rev_parse(&base)?;
-    if feature_sha == base_sha && cli.feature.is_none() {
-        anyhow::bail!("you are on {base} itself; check out a feature branch or run: purr <base> <feature>");
+    let t = resolve(&git, &base, &feature, cli.uncommitted)?;
+    if t.feature_sha == t.base_sha && cli.feature.is_none() && !cli.uncommitted {
+        anyhow::bail!(
+            "you are on {base} itself; check out a feature branch, run: purr <base> <feature>, \
+             or review uncommitted changes: purr -u"
+        );
     }
-    let (merge_base, files, diffs) = compute_review(&git, &base_sha, &feature_sha)?;
+    let (files, diffs) = compute_review(&git, &t.merge_base, &t.feature_sha)?;
 
     let cli_exclude: Vec<String> =
         cli.exclude.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(String::from).collect();
@@ -307,9 +335,10 @@ fn prepare(cli: &Cli) -> anyhow::Result<App> {
         repo_name: git.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         feature,
         base,
-        feature_sha,
-        base_sha,
-        merge_base,
+        feature_sha: t.feature_sha,
+        base_sha: t.base_sha,
+        merge_base: t.merge_base,
+        uncommitted: cli.uncommitted,
         files,
         exclude,
         cli_exclude,
@@ -330,21 +359,42 @@ fn prepare(cli: &Cli) -> anyhow::Result<App> {
         config,
         base_ref: session.base.clone(),
         feature_ref: session.feature.clone(),
+        uncommitted: cli.uncommitted,
         review: RwLock::new(Arc::new(Review { session, diffs })),
         refreshing: Mutex::new(()),
     })
 }
 
-/// Merge-base, changed files and their diffs for `base_sha`..`feature_sha`.
+/// Where the refs point now. `feature_sha` is a commit, or in uncommitted mode
+/// a tree snapshot of the working tree (diffed from the merge-base of the base
+/// and HEAD).
+struct Target {
+    base_sha: String,
+    feature_sha: String,
+    merge_base: String,
+}
+
+fn resolve(git: &Git, base_ref: &str, feature_ref: &str, uncommitted: bool) -> anyhow::Result<Target> {
+    let base_sha = git.rev_parse(base_ref)?;
+    let (feature_sha, tip) = if uncommitted {
+        (git.worktree_tree()?, git.rev_parse("HEAD")?)
+    } else {
+        let sha = git.rev_parse(feature_ref)?;
+        (sha.clone(), sha)
+    };
+    let merge_base = git.merge_base(&base_sha, &tip)?;
+    Ok(Target { base_sha, feature_sha, merge_base })
+}
+
+/// Changed files and their diffs for `from`..`to` (commits or trees).
 fn compute_review(
     git: &Git,
-    base_sha: &str,
-    feature_sha: &str,
-) -> anyhow::Result<(String, Vec<ChangedFile>, HashMap<String, FileDiff>)> {
-    let merge_base = git.merge_base(base_sha, feature_sha)?;
-    let mut files = git.changed_files(&merge_base, feature_sha)?;
+    from: &str,
+    to: &str,
+) -> anyhow::Result<(Vec<ChangedFile>, HashMap<String, FileDiff>)> {
+    let mut files = git.changed_files(from, to)?;
     let diffs = compute_diffs(git, &mut files)?;
-    Ok((merge_base, files, diffs))
+    Ok((files, diffs))
 }
 
 fn explain_in_terminal(app: &App, path: &str) -> anyhow::Result<()> {
@@ -436,7 +486,12 @@ fn main() {
     }
 
     if review.session.files.is_empty() {
-        eprintln!("purr: no changes between {} and {}", review.session.base, review.session.feature);
+        let s = &review.session;
+        if s.uncommitted {
+            eprintln!("purr: no uncommitted changes against {}", s.base);
+        } else {
+            eprintln!("purr: no changes between {} and {}", s.base, s.feature);
+        }
         return;
     }
 
@@ -470,14 +525,70 @@ mod tests {
         assert!(ok, "git {args:?}");
     }
 
-    #[test]
-    fn refresh_follows_new_commits() {
-        let repo = std::env::temp_dir().join(format!("purr-refresh-{}", std::process::id()));
+    fn test_app(repo: &std::path::Path, base: &str, feature: &str, uncommitted: bool) -> App {
+        let git = Git { root: repo.to_path_buf() };
+        let t = resolve(&git, base, feature, uncommitted).unwrap();
+        let (files, diffs) = compute_review(&git, &t.merge_base, &t.feature_sha).unwrap();
+        let session = Session {
+            repo_root: String::new(), repo_name: String::new(), feature: feature.into(), base: base.into(),
+            feature_sha: t.feature_sha, base_sha: t.base_sha, merge_base: t.merge_base, uncommitted, files,
+            exclude: vec![], cli_exclude: vec![], context_lines: 3, hide_removed: false,
+            wrap: true, hide_comments: false, appearance: config::Appearance::Dark, dark_theme: String::new(),
+            light_theme: String::new(), editor: String::new(), explain_label: String::new(), explain_open: false,
+            explain_section_lines: 10,
+        };
+        App {
+            git,
+            config: Config::default(),
+            base_ref: base.into(),
+            feature_ref: feature.into(),
+            uncommitted,
+            review: RwLock::new(Arc::new(Review { session, diffs })),
+            refreshing: Mutex::new(()),
+        }
+    }
+
+    fn init_repo(name: &str) -> PathBuf {
+        let repo = std::env::temp_dir().join(format!("purr-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&repo);
         std::fs::create_dir_all(&repo).unwrap();
         for args in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"]] {
             sh(&repo, args);
         }
+        repo
+    }
+
+    #[test]
+    fn uncommitted_follows_the_working_tree() {
+        let repo = init_repo("uncommitted");
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-qm", "base"]);
+        sh(&repo, &["checkout", "-qb", "feature"]);
+        std::fs::write(repo.join("b.txt"), "committed\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-qm", "feat"]);
+        std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+
+        let paths = |s: &Session| s.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
+        let app = test_app(&repo, "HEAD", "working tree", true);
+        assert_eq!(paths(&app.review().session), ["a.txt"]);
+        // With a base, the branch's commits are included too.
+        assert_eq!(paths(&test_app(&repo, "main", "working tree", true).review().session), ["a.txt", "b.txt"]);
+        assert!(app.refresh().unwrap().is_none(), "nothing moved");
+
+        std::fs::write(repo.join("c.txt"), "untracked\n").unwrap();
+        assert_eq!(paths(&app.refresh().unwrap().expect("new file")), ["a.txt", "c.txt"]);
+        // Committing moves HEAD, so the committed file leaves the review.
+        sh(&repo, &["add", "c.txt"]);
+        sh(&repo, &["commit", "-qm", "c"]);
+        assert_eq!(paths(&app.refresh().unwrap().expect("HEAD moved")), ["a.txt"]);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn refresh_follows_new_commits() {
+        let repo = init_repo("refresh");
         std::fs::write(repo.join("a.txt"), "one\n").unwrap();
         sh(&repo, &["add", "-A"]);
         sh(&repo, &["commit", "-qm", "base"]);
@@ -485,24 +596,7 @@ mod tests {
         std::fs::write(repo.join("a.txt"), "two\n").unwrap();
         sh(&repo, &["commit", "-qam", "feat"]);
 
-        let git = Git { root: repo.clone() };
-        let (feature_sha, base_sha) = (git.rev_parse("feature").unwrap(), git.rev_parse("main").unwrap());
-        let (merge_base, files, diffs) = compute_review(&git, &base_sha, &feature_sha).unwrap();
-        let session = Session {
-            repo_root: String::new(), repo_name: String::new(), feature: "feature".into(), base: "main".into(),
-            feature_sha, base_sha, merge_base, files, exclude: vec![], cli_exclude: vec![], context_lines: 3, hide_removed: false,
-            wrap: true, hide_comments: false, appearance: config::Appearance::Dark, dark_theme: String::new(),
-            light_theme: String::new(), editor: String::new(), explain_label: String::new(), explain_open: false,
-            explain_section_lines: 10,
-        };
-        let app = App {
-            git,
-            config: Config::default(),
-            base_ref: "main".into(),
-            feature_ref: "feature".into(),
-            review: RwLock::new(Arc::new(Review { session, diffs })),
-            refreshing: Mutex::new(()),
-        };
+        let app = test_app(&repo, "main", "feature", false);
         assert!(app.refresh().unwrap().is_none(), "nothing moved");
 
         std::fs::write(repo.join("b.txt"), "new\n").unwrap();
