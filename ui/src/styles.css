@@ -13,6 +13,8 @@
   --code-bg: var(--bg);
   --code-fg: var(--fg);
   --head-h: 41px; /* file header and explain header share it so their bottom borders line up */
+  --find: rgba(255, 210, 60, 0.3);
+  --find-cur: rgba(255, 160, 0, 0.7);
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
   color-scheme: dark;
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
@@ -30,6 +32,8 @@
   --del: #cf222e;
   --mod: #9a6700;
   --accent: #0969da;
+  --find: rgba(255, 212, 0, 0.35);
+  --find-cur: rgba(255, 140, 0, 0.55);
   color-scheme: light;
 }
 
@@ -100,6 +104,13 @@ aside { display: flex; flex-direction: column; min-height: 0; border-right: 1px 
 .a { color: var(--add); } .r { color: var(--del); }
 
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--code-bg); }
+main { position: relative; }
+.find { position: absolute; top: calc(var(--head-h) + 8px); right: 18px; z-index: 6; display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25); }
+.find input { width: 200px; font: 12px var(--mono); color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 5px; padding: 3px 7px; outline: none; }
+.find input:focus { border-color: var(--accent); }
+.find-count { min-width: 62px; text-align: right; font-size: 11px; color: var(--dim); white-space: nowrap; padding: 0 4px; }
+::highlight(find) { background-color: var(--find); }
+::highlight(find-current) { background-color: var(--find-cur); color: var(--fg); }
 .code-scroll { flex: 1; min-height: 0; overflow: auto; }
 .filehead { flex-shrink: 0; display: flex; align-items: center; gap: 10px; height: var(--head-h); padding: 0 14px; background: var(--panel); border-bottom: 1px solid var(--border); }
 .filehead .spacer { flex: 1; }
@@ -143,10 +154,14 @@ body.mod .ln:hover .code { text-decoration: underline; text-decoration-color: va
 .gap button:hover { text-decoration: underline; }
 .gap button.all { color: var(--dim); }
 
-footer { display: flex; justify-content: space-between; gap: 16px; padding: 5px 14px; border-top: 1px solid var(--border); background: var(--panel); color: var(--dim); font-size: 12px; }
+footer { display: flex; justify-content: space-between; gap: 16px; padding: 3px 12px; border-top: 1px solid var(--border); background: var(--panel); color: var(--dim); font-size: 12px; }
 footer > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 footer > :last-child { flex-shrink: 0; }
 kbd { font: 11px var(--mono); background: var(--hover); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; color: var(--fg); }
+.hints { display: flex; flex-wrap: wrap; gap: 10px 11px; height: 18px; overflow: hidden; } /* hints that don't fit wrap out of sight */
+.hint { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.hint kbd { padding: 0 3px; line-height: 14px; }
+.hint kbd + kbd { margin-left: 1px; }
 .toast { color: var(--fg); }
 .toast.err { color: var(--del); }
 

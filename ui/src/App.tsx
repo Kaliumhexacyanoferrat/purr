@@ -6,6 +6,7 @@ import Paw from "./Paw";
 import { explainable, sectionAt, type Range } from "./sections";
 import { initTheme } from "./highlight";
 import { buildTree, treeOrder, type TreeRow } from "./tree";
+import { clearPaint, findMatches, matcher, paint, type Match } from "./search";
 import type { ChangedFile, FileDiff, Session } from "./types";
 
 export default function App() {
@@ -33,6 +34,23 @@ export default function App() {
 }
 
 const short = (sha: string) => sha.slice(0, 8);
+
+/** Footer key hints: keys, short label, full description (tooltip). */
+const HINTS: [string[], string, string][] = [
+  [["j", "k"], "files", "Next / previous file"],
+  [["v"], "viewed", "Mark the file viewed and move to the next"],
+  [["d"], "removed", "Hide / show removed lines"],
+  [["c"], "comments", "Hide / show comments"],
+  [["f"], "full", "Show the full file"],
+  [["w"], "wrap", "Wrap long lines"],
+  [["[", "]"], "panels", "Collapse / expand the file list and the explain panel"],
+  [["+", "−"], "context", "More / less context around changes"],
+  [["/"], "filter", "Edit the suffix filter"],
+  [["x"], "hidden", "Show hidden files"],
+  [["r"], "refresh", "Check for new commits now"],
+  [["⌘F"], "find", "Find in file (Enter / ⇧Enter: next / previous)"],
+  [["o"], "open", "Open in your editor (or Ctrl/⌘+click a line)"],
+];
 
 function Review(props: { s: Session }) {
   const s = props.s;
@@ -129,7 +147,10 @@ function Review(props: { s: Session }) {
   const [viewed, setViewed] = createSignal<Record<string, string>>(
     JSON.parse(localStorage.getItem(viewedKey) ?? "{}"),
   );
-  const fileVersion = (f: ChangedFile) => f.new_blob ?? `deleted:${f.old_blob}`;
+  // "Viewed" means you saw this exact change: both sides must match. Keying on the new
+  // content alone kept files viewed when only the comparison changed (e.g. a branch
+  // reviewed against its parent, then merged into it and compared with main).
+  const fileVersion = (f: ChangedFile) => `${f.old_blob ?? "added"}..${f.new_blob ?? "deleted"}`;
   const isViewed = (f: ChangedFile) => viewed()[f.path] === fileVersion(f);
   const toggleViewed = (f: ChangedFile) => {
     const next = { ...viewed() };
@@ -288,6 +309,91 @@ function Review(props: { s: Session }) {
     onCleanup(() => ro.disconnect());
   });
 
+  // --- in-file search (⌘F) ------------------------------------------------------
+  // Searches the code of the rows shown; matches in collapsed lines are only counted.
+  // Recomputed when the rendered rows change (file switch, expansion, highlighting).
+  const [findOpen, setFindOpen] = createSignal(false);
+  const [findQuery, setFindQuery] = createSignal("");
+  const [findState, setFindState] = createSignal({ total: 0, current: -1, hidden: 0 });
+  let findEl!: HTMLInputElement;
+  let matches: Match[] = [];
+  let lastMatch: { row: number; start: number } | null = null;
+
+  const recomputeFind = (fromView: boolean) => {
+    const q = findQuery();
+    if (!findOpen() || !q || !diff()) {
+      matches = [];
+      clearPaint();
+      setFindState({ total: 0, current: -1, hidden: 0 });
+      return;
+    }
+    matches = findMatches(mainEl, q);
+    let cur = -1;
+    if (matches.length) {
+      const last = lastMatch;
+      if (!fromView && last) {
+        cur = matches.findIndex((m) => m.row > last.row || (m.row === last.row && m.start >= last.start));
+      } else {
+        const top = bodyTop();
+        cur = matches.findIndex((m) => m.range.getBoundingClientRect().bottom > top);
+      }
+      if (cur < 0) cur = 0;
+      lastMatch = { row: matches[cur].row, start: matches[cur].start };
+    }
+    const shown = new Set(lineRows().map((e) => +e.dataset.i!));
+    const find = matcher(q)!;
+    let hidden = 0;
+    diff()!.lines.forEach((l, i) => !shown.has(i) && (hidden += find(l.text).length));
+    setFindState({ total: matches.length, current: cur, hidden });
+    paint(matches, cur);
+  };
+  const revealMatch = (m: Match | undefined) => {
+    if (!m) return;
+    const r = m.range.getBoundingClientRect(), box = mainEl.getBoundingClientRect();
+    if (r.top < box.top + 30 || r.bottom > box.bottom - 30) mainEl.scrollTop += r.top - (box.top + box.height / 3);
+    if (r.left < box.left + 130 || r.right > box.right - 20) mainEl.scrollLeft += r.left - (box.left + box.width / 2);
+  };
+  const goFind = (delta: number) => {
+    const n = matches.length;
+    if (!n) return;
+    const cur = (findState().current + delta + n) % n;
+    lastMatch = { row: matches[cur].row, start: matches[cur].start };
+    setFindState((st) => ({ ...st, current: cur }));
+    paint(matches, cur);
+    revealMatch(matches[cur]);
+  };
+  const openFind = () => {
+    setFindOpen(true);
+    findEl.focus();
+    findEl.select();
+    recomputeFind(true);
+  };
+  const closeFind = () => {
+    setFindOpen(false);
+    recomputeFind(true);
+    findEl?.blur();
+  };
+  const onFindInput = (q: string) => {
+    setFindQuery(q);
+    lastMatch = null;
+    recomputeFind(true);
+    revealMatch(matches[findState().current]);
+  };
+  createEffect(on(diff, () => (lastMatch = null), { defer: true }));
+  onMount(() => {
+    let queued = false;
+    const mo = new MutationObserver(() => {
+      if (queued || !findOpen() || !findQuery()) return;
+      queued = true;
+      requestAnimationFrame(() => ((queued = false), recomputeFind(lastMatch == null)));
+    });
+    mo.observe(mainEl, { childList: true, subtree: true, characterData: true });
+    onCleanup(() => {
+      mo.disconnect();
+      clearPaint();
+    });
+  });
+
   /** Toggle wrapping without losing your place. */
   const toggleWrap = () => {
     capturePlace();
@@ -376,6 +482,11 @@ function Review(props: { s: Session }) {
   const onKey = (e: KeyboardEvent) => {
     document.body.classList.toggle("mod", e.metaKey || e.ctrlKey);
     if (e.type !== "keydown") return;
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && !e.altKey && e.key.toLowerCase() === "f") return void (e.preventDefault(), openFind());
+    if (mod && !e.altKey && e.key.toLowerCase() === "g" && findOpen())
+      return void (e.preventDefault(), goFind(e.shiftKey ? -1 : 1));
+    if (e.target === findEl) return; // the find box handles its own keys
     if ((e.target as HTMLElement).tagName === "INPUT") {
       if (e.key === "Escape" || e.key === "Enter") (e.target as HTMLElement).blur();
       return;
@@ -383,6 +494,7 @@ function Review(props: { s: Session }) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const f = current();
     switch (e.key) {
+      case "Escape": if (!findOpen()) return; closeFind(); break;
       case "j": move(1); break;
       case "k": move(-1); break;
       case "d": setHideRemoved((v) => !v); break;
@@ -606,6 +718,37 @@ function Review(props: { s: Session }) {
               </div>
             )}
           </Show>
+          <Show when={findOpen()}>
+            <div class="find">
+              <input
+                ref={findEl}
+                value={findQuery()}
+                onInput={(e) => onFindInput(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") e.preventDefault(), goFind(e.shiftKey ? -1 : 1);
+                  else if (e.key === "Escape") e.preventDefault(), closeFind();
+                }}
+                placeholder="Find in file"
+                spellcheck={false}
+              />
+              <span class="find-count mono">
+                {findState().total
+                  ? `${findState().current + 1}/${findState().total}`
+                  : findQuery()
+                    ? "no matches"
+                    : ""}
+                <Show when={findState().hidden > 0}>
+                  <span class="dim" title="In collapsed lines: press f for the full file, or expand them">
+                    {" "}
+                    +{findState().hidden} hidden
+                  </span>
+                </Show>
+              </span>
+              <button class="icon" title="Previous (⇧Enter)" onClick={() => goFind(-1)}>↑</button>
+              <button class="icon" title="Next (Enter)" onClick={() => goFind(1)}>↓</button>
+              <button class="icon" title="Close (Esc)" onClick={closeFind}>✕</button>
+            </div>
+          </Show>
           {/* Only the code scrolls; the file header above stays put. */}
           <div class="code-scroll" ref={mainEl}>
           <Show when={diffError()}>
@@ -665,9 +808,13 @@ function Review(props: { s: Session }) {
           when={toast()}
           fallback={
             <span class="hints">
-              <kbd>j</kbd>/<kbd>k</kbd> files · <kbd>v</kbd> viewed · <kbd>d</kbd> removed lines · <kbd>c</kbd> comments · <kbd>f</kbd> full file · <kbd>w</kbd> wrap · <kbd>[</kbd>/<kbd>]</kbd> panels ·{" "}
-              <kbd>+</kbd>/<kbd>−</kbd> context · <kbd>/</kbd> filter · <kbd>x</kbd> show hidden · <kbd>r</kbd> refresh · <kbd>o</kbd> or{" "}
-              <kbd>Ctrl/⌘</kbd>+click to open in editor
+              <For each={HINTS}>
+                {([keys, label, title]) => (
+                  <span class="hint" title={title}>
+                    <For each={keys}>{(k) => <kbd>{k}</kbd>}</For> {label}
+                  </span>
+                )}
+              </For>
             </span>
           }
         >

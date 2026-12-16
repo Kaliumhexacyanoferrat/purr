@@ -33,6 +33,7 @@ Use **bun** for the UI (not npm or yarn). Use `cargo` from the workspace root.
 - `ui/src/tree.ts`: folder tree for the file list (folders first, single-child folders merged). `files()` is sorted in tree order so `j`/`k` follow the list as shown
 - `ui/src/FileView.tsx`: diff rows, context expansion, ctrl+click
 - `ui/src/ExplainPanel.tsx`: explain panel (one card per block, streaming)
+- `ui/src/search.ts`: find in file (`⌘F`). Matches the `.code` text of rendered rows and paints them with the CSS Custom Highlight API (`::highlight(find)`, `find-current`), so row DOM is never modified. A `MutationObserver` on the code scroller recomputes when rows re-render (file switch, expansion, Shiki tokens arriving). Matches in collapsed lines are only counted
 - `ui/src/highlight.ts`: Shiki
 - `ui/src/mock.ts`: browser-only mode fed from `ui/public/mock.json`
 
@@ -46,6 +47,7 @@ Use **bun** for the UI (not npm or yarn). Use `cargo` from the workspace root.
 - **The backend sends every line of both file versions** (`Line { kind, old, new, text }`). Context expansion, full-file view and hide-removed are pure UI state and need no round trip. Don't switch to sending only hunks.
 - **Highlight whole files, not fragments.** Tokenize the full old and full new text, then map tokens back by line number, so the tokenizer state stays correct.
 - **The editor must open files at the reviewed content.** If HEAD isn't the feature commit, open from the review worktree (`~/.cache/purr/worktrees`). Never check out or modify the user's own working tree.
+- **Viewed marks are per change, not per content:** keyed by path → `old_blob..new_blob` (localStorage `purr:viewed:<repo_root>`), so they clear when new commits change a file and also when the comparison changes (another base, or a reviewed branch merged into its parent and now diffed against main).
 - The header totals (files, +lines, −lines) are summed from the files shown, so they follow the filter. Hidden files are summed separately. Counts come from PURR's own diff (`FileDiff.counts`).
 - **Comments:** `Line.comment` marks whole-line comments. The heuristic is per language and only tracks block comments opened at the start of a line. Code with a trailing comment counts as code. Hide comments (`c`) is part of the filter logic: it hides comment lines, removes them from all counts, and hides files whose only changes are comments. Context around changes counts only visible lines.
 - **Explain is a cheap, single-shot task, not a chat.** It's triggered per section with `e` on the hovered line, or by clicking the `[e]xplain` hint that appears at the right edge of a hovered explainable line (a zero-width sticky anchor, so it overlays the code without reflow and stays in view when lines don't wrap). The section highlight (`.ln.hl`) shows only while hovering an explanation card, never while hovering lines. The panel shows only the sections requested (the `E` / Explain button toggles it) and never explains a whole file automatically. Section rule (`ui/src/sections.ts`): a block (`FileDiff.hunks`) of ≤ `section_lines` changed code lines is explained whole; bigger blocks are explained from the hovered line, pulled back through less-indented headings within the budget. Blank and comment lines don't count. The section plus `context_lines` goes to a provider command on stdin, run in the temp dir (not the repo). The backend takes any line range (`explain(path, start, end)`).
@@ -54,7 +56,7 @@ Use **bun** for the UI (not npm or yarn). Use `cargo` from the workspace root.
 - All diffs are computed at startup (one `git cat-file --batch` call, parallel diffing) and kept in memory. Line counts come from PURR's own diff, so they always match the view.
 - File filters match by **suffix**. The CLI `-x` flag adds to the config `exclude` list. Filtering happens in the UI only. The filter box is remembered per repo (localStorage `purr:filter:<repo_root>`); once saved it replaces config `exclude`, and `Session.cli_exclude` (this run's `-x`) is added on top without being saved unless edited.
 - View toggles (hide removed, wrap, full file, context) each have a config default, a CLI override where useful, and a key. Wrapping is on by default (`main.wrap`).
-- Keep the app keyboard-first. Every new action gets a key, plus a hint in the footer and in the README keys table. Exception: `e` (explain) is hinted at the hovered line instead of the footer.
+- Keep the app keyboard-first. Every new action gets a key, plus a hint in the footer and in the README keys table. Exception: `e` (explain) is hinted at the hovered line instead of the footer. Footer hints live in `HINTS` in `App.tsx`: keys, a one- or two-word label, and the full description as a tooltip. Hints that don't fit wrap out of sight (`.hints` is one fixed-height wrapping row), so put the most useful first.
 
 ## Rust conventions
 

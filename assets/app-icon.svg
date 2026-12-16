@@ -33,13 +33,6 @@
       <use href="#paw-shape" fill="#8C8682" stroke="#8C8682" stroke-width="30" stroke-linejoin="round"/>
       <use href="#paw-shape" fill="#FFFFFF"/>
 
-      <!-- creases between the toes -->
-      <g fill="none" stroke="#8C8682" stroke-width="12" stroke-linecap="round">
-        <path d="M -92 -128 q 6 18 2 34"/>
-        <path d="M 0 -170 q -2 22 0 40"/>
-        <path d="M 92 -128 q -6 18 -2 34"/>
-      </g>
-
       <!-- toe beans -->
       <g fill="#F7A6BA">
         <ellipse cx="-118" cy="-80" rx="30" ry="36" transform="rotate(-24 -118 -80)"/>
