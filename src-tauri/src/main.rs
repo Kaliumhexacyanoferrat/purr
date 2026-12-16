@@ -22,11 +22,11 @@ use git::{ChangedFile, Git};
 #[derive(Parser, Debug)]
 #[command(name = "purr", version, about = "PR review for the AI age")]
 struct Cli {
+    /// Branch to compare against (the merge target); the diff starts at the
+    /// merge-base of the two [default: `base` from config, else main, else master]
+    base: Option<String>,
     /// Branch (or any revision) under review [default: the checked-out branch]
     feature: Option<String>,
-    /// Branch to compare against; the diff starts at the merge-base of the two
-    /// [default: `base` from config, else main, else master]
-    base: Option<String>,
     /// Hide files whose path ends with SUFFIX (repeatable or comma separated)
     #[arg(short = 'x', long = "exclude", value_name = "SUFFIX", value_delimiter = ',')]
     exclude: Vec<String>,
@@ -230,13 +230,13 @@ fn prepare(cli: &Cli) -> anyhow::Result<App> {
         None => ["main", "master"]
             .into_iter()
             .find(|b| git.rev_parse(b).is_ok())
-            .context("no `main` or `master` branch; pass the base branch: purr <feature> <base>")?
+            .context("no `main` or `master` branch; pass the base branch: purr <base> [feature]")?
             .to_string(),
     };
     let feature_sha = git.rev_parse(&feature)?;
     let base_sha = git.rev_parse(&base)?;
     if feature_sha == base_sha && cli.feature.is_none() {
-        anyhow::bail!("you are on {base} itself; check out a feature branch or run: purr <feature> [base]");
+        anyhow::bail!("you are on {base} itself; check out a feature branch or run: purr <base> <feature>");
     }
     let merge_base = git.merge_base(&base_sha, &feature_sha)?;
     let mut files = git.changed_files(&merge_base, &feature_sha)?;

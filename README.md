@@ -24,10 +24,11 @@ Expand any collapsed section, change the context size with `+`/`−`, or switch 
 
 ```
 purr                                 # review the checked-out branch against main
-purr <feature-branch> [base-branch] [-x _test.go,.snap] [-U 5] [--hide-removed] [--no-wrap] [-C repo]
+purr develop                         # review the checked-out branch against develop
+purr [base-branch] [feature-branch] [-x _test.go,.snap] [-U 5] [--hide-removed] [--no-wrap] [-C repo]
 ```
 
-With no arguments, the feature branch is the one checked out and the base is `base` from the config, else `main`, else `master`. Run it from anywhere inside the repo.
+The base branch is the one the feature will be merged into. Without a feature branch, the checked-out branch is reviewed; without a base, it is `base` from the config, else `main`, else `master`. Run it from anywhere inside the repo.
 
 The diff runs from the merge-base of the two branches to the feature branch, like GitHub's "Files changed" tab.
 

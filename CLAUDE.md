@@ -1,6 +1,6 @@
 # purr
 
-A local, single-player PR review desktop app: `purr <feature> [base]`. A Rust core (Tauri v2) does git and diffing, and a SolidJS UI renders the diff. There are deliberately no social features (comments, approvals, accounts).
+A local, single-player PR review desktop app: `purr [base] [feature]`. A Rust core (Tauri v2) does git and diffing, and a SolidJS UI renders the diff. There are deliberately no social features (comments, approvals, accounts).
 
 ## Commands
 
@@ -10,10 +10,10 @@ make build    # UI build + release binary with the UI embedded → target/releas
 make install  # same, installed to ~/.cargo/bin/purr
 make app      # macOS bundle: target/release/bundle/macos/purr.app (Tauri CLI from ui/node_modules)
 make install-mac  # purr.app → /Applications + launcher script → ~/.local/bin/purr (Dock shows the icon)
-make dev REPO=<repo> ARGS="<feature> <base>"   # Vite hot reload + cargo run
+make dev REPO=<repo> ARGS="<base> <feature>"   # Vite hot reload + cargo run
 purr                                           # checked-out branch vs main (or master)
 purr --explain <file>                          # run the explain prompt in the terminal (real provider)
-purr <feature> <base> -C <repo> --json         # inspect backend output without a window
+purr <base> <feature> -C <repo> --json         # inspect backend output without a window
 ```
 
 Use **bun** for the UI (not npm or yarn). Use `cargo` from the workspace root.
@@ -37,7 +37,7 @@ Use **bun** for the UI (not npm or yarn). Use `cargo` from the workspace root.
 ## Design rules (product decisions, don't regress them)
 
 - **Diff range is `merge-base(base, feature)..feature`**, the same as GitHub's three-dot diff.
-- **Running bare `purr` must just work.** The feature branch defaults to the checked-out branch (HEAD if detached). The base defaults to config `base`, else `main`, else `master`. Being on the base branch itself is an error with a hint. Only committed content is reviewed.
+- **Running bare `purr` must just work.** The feature branch defaults to the checked-out branch (HEAD if detached). The base defaults to config `base`, else `main`, else `master`. Arguments are `[base] [feature]` (base first), so `purr develop` reviews the checked-out branch against `develop`. Being on the base branch itself is an error with a hint. Only committed content is reviewed.
 - **No green/red in the diff body.** That means no overlay, no `+`/`−` glyphs and no gutter bars. Added lines are untinted and removed lines are faded (opacity). Where hidden removed lines were, a neutral dashed hairline is shown. The only colour cue is the line *number* of a removed line, which is red. Added lines' numbers look like any other line number (tried green, then darker; both felt noisy). The code text and backgrounds stay neutral. Otherwise green and red appear only in the line counts. Unchanged context lines (`.ln.ctx`) get a faint gray tint (`color-mix` of `--code-fg`) so the changes stand out.
 - **Appearance:** `appearance = dark | light | auto` in the config. The light palette lives in `:root[data-mode="light"]` in `styles.css`. Every new colour must be a CSS variable defined in both modes. Shiki tokens are coloured for one theme, so in auto mode an OS switch reloads the page.
 - **The backend sends every line of both file versions** (`Line { kind, old, new, text }`). Context expansion, full-file view and hide-removed are pure UI state and need no round trip. Don't switch to sending only hunks.
@@ -76,7 +76,7 @@ Use **bun** for the UI (not npm or yarn). Use `cargo` from the workspace root.
 The window can't be screenshotted without screen recording permission. Check UI changes in a browser:
 
 ```
-target/release/purr -C <repo> <feature> --json > ui/public/mock.json
+target/release/purr -C <repo> <base> <feature> --json > ui/public/mock.json
 cd ui && bun run dev &
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --window-size=1300,820 \
   --virtual-time-budget=4000 --screenshot=<scratch>/ui.png "http://localhost:5173/#src%2Fmain.rs"

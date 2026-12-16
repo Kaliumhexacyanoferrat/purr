@@ -14,7 +14,7 @@ install: ui
 build: ui
 	cargo build --release --features custom-protocol
 
-# Hot-reloading UI. Usage: make dev REPO=~/code/project ARGS="feature main"
+# Hot-reloading UI. Usage: make dev REPO=~/code/project ARGS="main feature"
 dev:
 	cd ui && bun run dev & \
 	cargo run -- -C "$(REPO)" $(ARGS); \
