@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSelector, createSignal, For, on, Show, type JSX } from "solid-js";
 import type { FileDiff } from "./types";
 import type { Range } from "./sections";
 import { langFor, tokenize, type Tok } from "./highlight";
@@ -143,6 +143,15 @@ export default function FileView(props: {
     return l.kind === "del" ? t.old[l.old! - 1] : t.new[l.new! - 1];
   };
 
+  // The explain hint lives only in the hovered row. One sticky anchor per changed line
+  // made WebKit track thousands of sticky boxes: ~200 ms frames on a 5,000-line file.
+  const [hovered, setHovered] = createSignal<number | null>(null);
+  const isHovered = createSelector(hovered);
+  const hover = (i: number | null) => {
+    setHovered(i);
+    props.onLineHover(i);
+  };
+
   const open = (i: number) => props.onOpen(target()[i]);
   // On macOS ctrl+click is a context-menu click, so it arrives as `contextmenu`.
   const onMouseDown = (i: number) => (e: MouseEvent) => {
@@ -153,7 +162,7 @@ export default function FileView(props: {
   };
 
   return (
-    <div class="diff" onMouseLeave={() => props.onLineHover(null)}>
+    <div class="diff" onMouseLeave={() => hover(null)}>
       <For each={rows()}>
         {(r) =>
           r.t === "gap" ? (
@@ -170,7 +179,7 @@ export default function FileView(props: {
                     hl: !!props.highlight && r.i >= props.highlight.start && r.i <= props.highlight.end,
                   }}
                   onMouseDown={onMouseDown(r.i)}
-                  onMouseEnter={() => props.onLineHover(r.i)}
+                  onMouseEnter={() => hover(r.i)}
                   onContextMenu={onContextMenu(r.i)}
                 >
                   <span class="no">{l.old ?? ""}</span>
@@ -181,7 +190,7 @@ export default function FileView(props: {
                       {(ts) => <For each={ts()}>{(t) => <span style={tokStyle(t)}>{t.content}</span>}</For>}
                     </Show>
                   </span>
-                  <Show when={props.canExplain(r.i)}>
+                  <Show when={isHovered(r.i) && props.canExplain(r.i)}>
                     {/* Zero-width anchor at the right edge (sticky, so it stays in view
                         when lines don't wrap); the hint overlays the code, no reflow. */}
                     <span class="ex-anchor">

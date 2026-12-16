@@ -313,6 +313,7 @@ function Review(props: { s: Session }) {
       window.removeEventListener("pointerdown", flushCapture, { capture: true });
     });
     mainEl.addEventListener("scroll", queueCapture, { passive: true });
+    mainEl.addEventListener("scroll", () => mainEl.classList.toggle("hscrolled", mainEl.scrollLeft > 0), { passive: true });
     observedWidth = mainEl.clientWidth;
     // Runs after layout, before paint: the shift is never seen.
     const ro = new ResizeObserver(() => {

@@ -149,7 +149,10 @@ body.mod .ln:hover .code { text-decoration: underline; text-decoration-color: va
 .gap { border-block: 1px solid var(--border); background: color-mix(in srgb, var(--panel) 70%, transparent); }
 /* Right under the file header, whose own border already separates them. */
 .diff > .gap:first-child { border-top: none; }
-.gap-inner { position: sticky; left: 0; display: flex; align-items: center; gap: 6px; height: 26px; padding-left: 80px; width: fit-content; }
+.gap-inner { display: flex; align-items: center; gap: 6px; height: 26px; padding-left: 80px; width: fit-content; }
+/* Sticky only once scrolled sideways: WebKit tracks every sticky box while scrolling,
+   and ~100 gaps made vertical scrolling of a big file drop to ~30 fps. */
+.code-scroll.hscrolled .gap-inner { position: sticky; left: 0; }
 .gap button { background: none; border: none; color: var(--accent); padding: 0 6px; font: 12px var(--mono); }
 .gap button:hover { text-decoration: underline; }
 .gap button.all { color: var(--dim); }
