@@ -1,10 +1,11 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
 import FileView from "./FileView";
-import ExplainPanel, { requestExplain } from "./ExplainPanel";
+import ExplainPanel, { forgetExplains, requestExplain } from "./ExplainPanel";
 import Paw from "./Paw";
 import { explainable, sectionAt, type Range } from "./sections";
 import { initTheme } from "./highlight";
+import { buildTree, treeOrder, type TreeRow } from "./tree";
 import type { ChangedFile, FileDiff, Session } from "./types";
 
 export default function App() {
@@ -32,13 +33,13 @@ export default function App() {
 }
 
 const short = (sha: string) => sha.slice(0, 8);
-const splitPath = (p: string) => {
-  const i = p.lastIndexOf("/");
-  return i < 0 ? ["", p] : [p.slice(0, i + 1), p.slice(i + 1)];
-};
 
 function Review(props: { s: Session }) {
   const s = props.s;
+
+  // Files and merge-base change when a reviewed branch gets new commits (see refresh).
+  const [allFiles, setAllFiles] = createSignal(s.files);
+  const [mergeBase, setMergeBase] = createSignal(s.merge_base);
 
   // --- file filtering -------------------------------------------------------
   const [excludeText, setExcludeText] = createSignal(s.exclude.join(", "));
@@ -53,8 +54,11 @@ function Review(props: { s: Session }) {
   const commentOnly = (f: ChangedFile) =>
     (f.additions ?? 0) + (f.deletions ?? 0) > 0 && added(f) === 0 && removed(f) === 0;
   const isHidden = (f: ChangedFile) => isExcluded(f) || (hideComments() && commentOnly(f));
-  const files = createMemo(() => s.files.filter((f) => showExcluded() || !isHidden(f)));
-  const hiddenCount = createMemo(() => s.files.filter(isHidden).length);
+  // Files in tree order (folders before files), so j/k follow the list as shown.
+  const files = createMemo(() =>
+    allFiles().filter((f) => showExcluded() || !isHidden(f)).sort((a, b) => treeOrder(a.path, b.path)),
+  );
+  const hiddenCount = createMemo(() => allFiles().filter(isHidden).length);
 
   // --- view options ---------------------------------------------------------
   const [hideRemoved, setHideRemoved] = createSignal(s.hide_removed);
@@ -63,6 +67,29 @@ function Review(props: { s: Session }) {
   const [wrap, setWrap] = createSignal(s.wrap);
   const [explainOpen, setExplainOpen] = createSignal(s.explain_open);
   const [filesOpen, setFilesOpen] = createSignal(true);
+  // File list width: dragged by its right edge, remembered; null = the default clamp().
+  const widthKey = "purr:files-width";
+  const [filesWidth, setFilesWidth] = createSignal<number | null>(Number(localStorage.getItem(widthKey)) || null);
+  const startResize = (e: PointerEvent) => {
+    e.preventDefault();
+    const handle = e.currentTarget as HTMLElement;
+    const left = handle.parentElement!.getBoundingClientRect().left;
+    handle.setPointerCapture(e.pointerId);
+    document.body.classList.add("resizing");
+    const onMove = (m: PointerEvent) => setFilesWidth(Math.round(Math.max(160, Math.min(m.clientX - left, innerWidth * 0.6))));
+    const onUp = () => {
+      handle.removeEventListener("pointermove", onMove);
+      document.body.classList.remove("resizing");
+      const w = filesWidth();
+      if (w) localStorage.setItem(widthKey, String(w));
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp, { once: true });
+  };
+  const resetWidth = () => {
+    setFilesWidth(null);
+    localStorage.removeItem(widthKey);
+  };
   const [hoverRange, setHoverRange] = createSignal<Range | null>(null);
   const [hoverLine, setHoverLine] = createSignal<number | null>(null);
   const section = (i: number) => {
@@ -106,7 +133,35 @@ function Review(props: { s: Session }) {
   const sum = (fs: ChangedFile[]) =>
     fs.reduce((t, f) => ({ a: t.a + added(f), r: t.r + removed(f), n: t.n + 1 }), { a: 0, r: 0, n: 0 });
   const totals = createMemo(() => sum(files()));
-  const hiddenTotals = createMemo(() => (showExcluded() ? null : sum(s.files.filter(isHidden))));
+  const hiddenTotals = createMemo(() => (showExcluded() ? null : sum(allFiles().filter(isHidden))));
+
+  // --- folder tree ----------------------------------------------------------------
+  const [collapsed, setCollapsed] = createSignal<Set<string>>(new Set());
+  const toggleDir = (dir: string) => {
+    const next = new Set(collapsed());
+    if (!next.delete(dir)) next.add(dir);
+    setCollapsed(next);
+  };
+  const expandTo = (path: string) => {
+    const c = collapsed();
+    if ([...c].some((d) => path.startsWith(d))) setCollapsed(new Set([...c].filter((d) => !path.startsWith(d))));
+  };
+  // Row objects are cached by identity so <For> keeps their DOM nodes.
+  const rowCache = new Map<string, TreeRow<ChangedFile>>();
+  const rows = createMemo(() => {
+    const c = collapsed();
+    return buildTree(files(), (f) => f.path)
+      .filter((r) => ![...c].some((d) => r.path !== d && r.path.startsWith(d)))
+      .map((r) => {
+        const k = `${r.kind}:${r.path}:${r.depth}:${r.name}`;
+        const hit = rowCache.get(k);
+        // A refresh brings new file objects (new counts); rebuild those rows.
+        if (hit && (hit.kind === "dir" || (r.kind === "file" && hit.file === r.file))) return hit;
+        rowCache.set(k, r);
+        return r;
+      });
+  });
+  const filesUnder = (dir: string) => files().filter((f) => f.path.startsWith(dir));
 
   // --- selection and diff loading ---------------------------------------------
   // The selected file lives in the URL hash so a reload keeps your place.
@@ -116,7 +171,7 @@ function Review(props: { s: Session }) {
     if (!fs.some((f) => f.path === selected())) setSelected(fs[0]?.path ?? null);
   });
   createEffect(() => history.replaceState(null, "", selected() ? `#${encodeURIComponent(selected()!)}` : "#"));
-  const current = createMemo(() => s.files.find((f) => f.path === selected()) ?? null);
+  const current = createMemo(() => allFiles().find((f) => f.path === selected()) ?? null);
 
   const cache = new Map<string, Promise<FileDiff>>();
   const load = (path: string) => {
@@ -150,11 +205,89 @@ function Review(props: { s: Session }) {
     }),
   );
 
+  // --- refresh: follow new commits on the reviewed branches --------------------
+  // Checked when the window regains focus (e.g. after committing in your editor) and on `r`.
+  // Only files whose content changed are reloaded; explanations of other files stay.
+  type Anchor = { line: number; side: "new" | "old"; offset: number };
+  const bodyTop = () =>
+    mainEl.getBoundingClientRect().top + (mainEl.querySelector(".filehead")?.getBoundingClientRect().height ?? 0);
+  const lineRows = () => [...mainEl.querySelectorAll<HTMLElement>(".ln[data-i]")];
+  const scrollAnchor = (): Anchor | null => {
+    const d = diff();
+    if (!d) return null;
+    const top = bodyTop();
+    const el = lineRows().find((e) => e.getBoundingClientRect().bottom > top);
+    if (!el) return null;
+    const l = d.lines[+el.dataset.i!];
+    return l.new != null
+      ? { line: l.new, side: "new", offset: el.getBoundingClientRect().top - top }
+      : { line: l.old!, side: "old", offset: el.getBoundingClientRect().top - top };
+  };
+  const restoreAnchor = (a: Anchor | null) =>
+    requestAnimationFrame(() => {
+      const d = diff();
+      if (!a || !d) return void (mainEl.scrollTop = 0);
+      const i = d.lines.findIndex((l) => (l[a.side] ?? -1) >= a.line);
+      const rows = lineRows();
+      const el = rows.find((e) => +e.dataset.i! >= (i < 0 ? d.lines.length : i)) ?? rows[rows.length - 1];
+      if (el) mainEl.scrollTop += el.getBoundingClientRect().top - bodyTop() - a.offset;
+    });
+
+  let refreshing = false;
+  const refresh = async (manual = false) => {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      const next = await invoke<Session | null>("refresh");
+      if (!next) return void (manual && say("Up to date"));
+      const sig = (f: ChangedFile) => [f.status, f.old_path, f.old_blob, f.new_blob].join(":");
+      const before = new Map(allFiles().map((f) => [f.path, sig(f)]));
+      const after = new Map(next.files.map((f) => [f.path, sig(f)]));
+      const changed = new Set<string>();
+      for (const [p, v] of after) if (before.get(p) !== v) changed.add(p);
+      for (const p of before.keys()) if (!after.has(p)) changed.add(p);
+      for (const p of changed) cache.delete(p);
+      forgetExplains([...changed]);
+
+      const path = selected();
+      const reload = !!path && changed.has(path) && after.has(path);
+      const anchor = reload ? scrollAnchor() : null;
+      setMergeBase(next.merge_base);
+      setAllFiles(next.files);
+      if (reload) {
+        load(path!).then(
+          (d) => {
+            if (selected() !== path) return;
+            setDiffError(null);
+            setDiff(d);
+            restoreAnchor(anchor);
+          },
+          (e) => selected() === path && setDiffError(String(e)),
+        );
+      }
+      const n = changed.size;
+      say(`Updated to ${s.feature} @${short(next.feature_sha)}: ${n} file${n === 1 ? "" : "s"} changed`);
+    } catch (e) {
+      if (manual) say(String(e), true);
+    } finally {
+      refreshing = false;
+    }
+  };
+  const onFocus = () => void refresh();
+  const onVisible = () => document.visibilityState === "visible" && void refresh();
+  window.addEventListener("focus", onFocus);
+  document.addEventListener("visibilitychange", onVisible);
+  onCleanup(() => {
+    window.removeEventListener("focus", onFocus);
+    document.removeEventListener("visibilitychange", onVisible);
+  });
+
   const move = (delta: number) => {
     const fs = files();
     const i = fs.findIndex((f) => f.path === selected());
     const n = fs[Math.max(0, Math.min(fs.length - 1, i + delta))];
     if (n) {
+      expandTo(n.path);
       setSelected(n.path);
       document.querySelector(`[data-path="${CSS.escape(n.path)}"]`)?.scrollIntoView({ block: "nearest" });
     }
@@ -206,6 +339,7 @@ function Review(props: { s: Session }) {
       case "=": case "+": setCtx((c) => c + 1); break;
       case "-": setCtx((c) => Math.max(0, c - 1)); break;
       case "o": openLine(firstChange()); break;
+      case "r": void refresh(true); break;
       case "v":
         if (f) { const was = isViewed(f); toggleViewed(f); if (!was) move(1); }
         break;
@@ -242,7 +376,7 @@ function Review(props: { s: Session }) {
           <span class="ref">{s.feature}</span>
           <span class="dim">←</span>
           <span class="ref">{s.base}</span>
-          <span class="dim mono" title="merge-base">@{short(s.merge_base)}</span>
+          <span class="dim mono" title="merge-base">@{short(mergeBase())}</span>
         </div>
         <div class="controls">
           <button classList={{ on: hideComments() }} onClick={() => setHideComments((v) => !v)} title="c">
@@ -269,7 +403,9 @@ function Review(props: { s: Session }) {
       <div
         class="body"
         style={{
-          "grid-template-columns": `${filesOpen() ? "clamp(220px, 22vw, 340px)" : "26px"} minmax(0, 1fr) ${
+          "grid-template-columns": `${
+            !filesOpen() ? "26px" : filesWidth() ? `clamp(160px, ${filesWidth()}px, 60vw)` : "clamp(200px, 19vw, 300px)"
+          } minmax(0, 1fr) ${
             explainOpen() ? "clamp(280px, 28vw, 440px)" : "26px"
           }`,
         }}
@@ -285,7 +421,8 @@ function Review(props: { s: Session }) {
             </div>
           }
         >
-        <aside>
+        <aside class="files-panel">
+          <div class="resizer" title="Drag to resize · double-click to reset" onPointerDown={startResize} onDblClick={resetWidth} />
           <div class="summary" title="Totals for the files shown; they follow the filters">
             <div class="sum-row">
               <span>
@@ -330,13 +467,33 @@ function Review(props: { s: Session }) {
             </Show>
           </div>
           <ul class="files">
-            <For each={files()}>
-              {(f) => {
-                const [dir, base] = splitPath(f.path);
+            <For each={rows()}>
+              {(r) => {
+                const indent = { "padding-left": `${10 + r.depth * 14}px` };
+                if (r.kind === "dir") {
+                  const under = () => filesUnder(r.path);
+                  return (
+                    <li
+                      class="dir"
+                      classList={{ viewed: under().every(isViewed) }}
+                      style={indent}
+                      onClick={() => toggleDir(r.path)}
+                      title={r.path}
+                    >
+                      <span class="chev">{collapsed().has(r.path) ? "▸" : "▾"}</span>
+                      <span class="name">{r.name}</span>
+                      <Show when={collapsed().has(r.path)}>
+                        <span class="dim stat">{under().length}</span>
+                      </Show>
+                    </li>
+                  );
+                }
+                const f = r.file;
                 return (
                   <li
                     data-path={f.path}
                     classList={{ sel: f.path === selected(), viewed: isViewed(f), excluded: isHidden(f) }}
+                    style={indent}
                     onClick={() => setSelected(f.path)}
                     title={f.old_path ? `${f.old_path} → ${f.path}` : f.path}
                   >
@@ -347,10 +504,7 @@ function Review(props: { s: Session }) {
                       onChange={() => toggleViewed(f)}
                     />
                     <span class={`st ${f.status}`}>{f.status}</span>
-                    <span class="name">
-                      <span class="dir">{dir}</span>
-                      <span class="base">{base}</span>
-                    </span>
+                    <span class="name">{r.name}</span>
                     <span class="stat mono">
                       <Show when={!f.binary} fallback={<span class="dim">bin</span>}>
                         <span class="a">+{added(f)}</span> <span class="r">−{removed(f)}</span>
@@ -414,7 +568,6 @@ function Review(props: { s: Session }) {
                   onOpen={openLine}
                   canExplain={canExplain}
                   onExplain={explainLine}
-                  onExplainHover={(i) => setHoverRange(i == null ? null : section(i))}
                   onLineHover={setHoverLine}
                 />
               )
@@ -447,8 +600,8 @@ function Review(props: { s: Session }) {
           when={toast()}
           fallback={
             <span class="hints">
-              <kbd>j</kbd>/<kbd>k</kbd> files · <kbd>v</kbd> viewed · <kbd>d</kbd> removed lines · <kbd>c</kbd> comments · <kbd>f</kbd> full file · <kbd>w</kbd> wrap · <kbd>e</kbd> explain line · <kbd>[</kbd>/<kbd>]</kbd> panels ·{" "}
-              <kbd>+</kbd>/<kbd>−</kbd> context · <kbd>/</kbd> filter · <kbd>x</kbd> show hidden · <kbd>o</kbd> or{" "}
+              <kbd>j</kbd>/<kbd>k</kbd> files · <kbd>v</kbd> viewed · <kbd>d</kbd> removed lines · <kbd>c</kbd> comments · <kbd>f</kbd> full file · <kbd>w</kbd> wrap · <kbd>[</kbd>/<kbd>]</kbd> panels ·{" "}
+              <kbd>+</kbd>/<kbd>−</kbd> context · <kbd>/</kbd> filter · <kbd>x</kbd> show hidden · <kbd>r</kbd> refresh · <kbd>o</kbd> or{" "}
               <kbd>Ctrl/⌘</kbd>+click to open in editor
             </span>
           }

@@ -20,10 +20,9 @@ export default function FileView(props: {
   fullFile: boolean;
   highlight: Range | null;
   onOpen: (line: number) => void;
-  /** Explain action in the gutter, shown on hover for lines where it applies. */
+  /** Explain hint at the right edge, shown on hover for lines where it applies. */
   canExplain: (i: number) => boolean;
   onExplain: (i: number) => void;
-  onExplainHover: (i: number | null) => void;
   onLineHover: (i: number | null) => void;
 }) {
   const lines = () => props.diff.lines;
@@ -176,25 +175,26 @@ export default function FileView(props: {
                 >
                   <span class="no">{l.old ?? ""}</span>
                   <span class="no">{l.new ?? ""}</span>
-                  <span class="mk">
-                    <Show when={props.canExplain(r.i)}>
-                      <button
-                        class="ex-btn"
-                        title="Explain this section (e)"
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onClick={() => props.onExplain(r.i)}
-                        onMouseEnter={() => props.onExplainHover(r.i)}
-                        onMouseLeave={() => props.onExplainHover(null)}
-                      >
-                        ?
-                      </button>
-                    </Show>
-                  </span>
+                  <span class="mk" />
                   <span class="code">
                     <Show when={tokensFor(r.i)} fallback={l.text}>
                       {(ts) => <For each={ts()}>{(t) => <span style={tokStyle(t)}>{t.content}</span>}</For>}
                     </Show>
                   </span>
+                  <Show when={props.canExplain(r.i)}>
+                    {/* Zero-width anchor at the right edge (sticky, so it stays in view
+                        when lines don't wrap); the hint overlays the code, no reflow. */}
+                    <span class="ex-anchor">
+                      <button
+                        class="ex-hint"
+                        title="Explain this section"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={() => props.onExplain(r.i)}
+                      >
+                        <kbd>e</kbd>xplain
+                      </button>
+                    </span>
+                  </Show>
                 </div>
               );
             })()

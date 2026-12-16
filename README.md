@@ -25,8 +25,10 @@ Expand any collapsed section, change the context size with `+`/`−`, or switch 
 ```
 purr                                 # review the checked-out branch against main
 purr develop                         # review the checked-out branch against develop
-purr [base-branch] [feature-branch] [-x _test.go,.snap] [-U 5] [--hide-removed] [--no-wrap] [-C repo]
+purr [base-branch] [feature-branch] [-x _test.go,.snap] [-U 5] [--hide-removed] [--no-wrap] [--foreground] [-C repo]
 ```
+
+The terminal comes straight back once the window opens; errors are still printed there. Pass `--foreground` to keep the window attached (debug builds always stay attached).
 
 The base branch is the one the feature will be merged into. Without a feature branch, the checked-out branch is reviewed; without a base, it is `base` from the config, else `main`, else `master`. Run it from anywhere inside the repo.
 
@@ -38,12 +40,15 @@ The diff runs from the merge-base of the two branches to the feature branch, lik
 - **Dark, light or auto** (follows the OS) via `appearance` in the config, with a syntax theme for each mode.
 - **Hide removed lines** (`d`). A dashed hairline marks where lines were removed.
 - **Context you can expand.** `↓ 20` / `↑ 20` / *show all* on each collapsed section, `+`/`−` for more context everywhere, `f` for the whole file. Both full file versions are already loaded, so expanding is instant.
+- **Folder tree file list**, like GitHub's: files nested under their folders (single-child folders merged, e.g. `src/components`). Click a folder to collapse it; `j`/`k` follow the tree order and open collapsed folders.
+- **Follows new commits.** When the window regains focus (say, after committing in your editor), purr checks whether the base or feature branch moved and reloads only the files that changed, keeping your place in the current file. Viewed marks stay on files whose content didn't change. Press `r` to check now.
+- **Resizable file list.** Drag its right edge if long names don't fit; double-click the edge to reset.
 - **Filter files by suffix.** From config, `-x`, or the box at the top of the sidebar.
 - **Totals follow the filters.** The sidebar summary shows files and lines added/removed for the files shown, plus what the filters hide.
 - **Ctrl/⌘+click any line** (or `o`) to open it in your editor. If the feature branch isn't checked out, purr opens the file from a worktree at the feature commit, so line numbers always match.
 - **Viewed checkboxes** (`v`), remembered per file content: a file becomes unviewed when it changes.
 - **Hide comments** (`c`). Hides whole-line comments (detected per language). This also feeds the filters: comment lines leave the line counts, and files whose only changes are comments are hidden.
-- **Explain.** Hover a changed line and click the `?` in the gutter (or press `e`) to get a structured, indented plain-English walkthrough of that section in the right panel, written for a programmer who doesn't know the language. A block of up to 10 changed lines is explained whole. Bigger blocks are explained from the hovered line, pulled back to its enclosing headings (`def`, `for`, `if`). Hovering a card highlights its lines. The panel collapses with its **›** knob (or `]`). Each section plus 10 lines of context goes to a small model: your installed Claude Code (`claude -p --model haiku`, no API key), a local Ollama model, or any command. Comments are never explained. Answers are cached on disk. `purr --explain <file>` explains a whole file in the terminal.
+- **Explain.** Hover a changed line and press `e` (or click the `[e]xplain` hint at its right edge) to get a structured, indented plain-English walkthrough of that section in the right panel, written for a programmer who doesn't know the language. A block of up to 10 changed lines is explained whole. Bigger blocks are explained from the hovered line, pulled back to its enclosing headings (`def`, `for`, `if`). Hovering a card highlights its lines. Comment lines are never sent, as changes or as context, and don't count towards the section size or the context. The panel collapses with its **›** knob (or `]`). Each section plus 10 lines of context goes to a small model: your installed Claude Code (`claude -p --model haiku`, no API key), a local Ollama model, or any command. Comments are never explained. Answers are cached on disk. `purr --explain <file>` explains a whole file in the terminal.
 - `--json` prints the session and all diffs, for scripts and AI tooling.
 
 ## Keys
@@ -62,6 +67,7 @@ The diff runs from the merge-base of the two branches to the feature branch, lik
 | `/` | edit the suffix filter |
 | `x` | show hidden files |
 | `o`, Ctrl/⌘+click | open in editor |
+| `r` | refresh now (also automatic when the window regains focus) |
 
 ## Config
 
@@ -115,6 +121,7 @@ purr my-branch main --json > ui/public/mock.json && cd ui && bun run dev   # ope
 ```
 src-tauri/src/
   main.rs     CLI, Tauri commands
+  detach.rs   GUI mode hands the terminal back once the window opens
   git.rs      git plumbing (changed files, blobs, merge-base, review worktree)
   diff.rs     merged full-file diff (similar, patience)
   editor.rs   editor command templating + launch
@@ -124,6 +131,7 @@ src-tauri/prompts/explain.md   the explain prompt
   config.rs   rc file
 ui/src/
   App.tsx     layout, file list, filters, keys, viewed state
+  tree.ts     folder tree for the file list
   FileView.tsx  diff rendering, context expansion, ctrl+click
   ExplainPanel.tsx  right-hand explain panel
   Paw.tsx       the paw mark (also assets/paw.svg, assets/app-icon.svg → src-tauri/icons/icon.png)

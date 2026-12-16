@@ -34,30 +34,29 @@ pub fn builtin(v: PromptVariant) -> &'static str {
 
 /// The snippet sent to the model: the block plus `context` lines either side.
 ///
-/// - Changed comment lines are left out: a comment explains itself, and the
-///   model should explain the code, not paraphrase its comments.
+/// - Comment lines are left out, changed or not, and don't count towards
+///   `context`: a comment explains itself, and the model should explain the
+///   code, not paraphrase its comments.
 /// - Changes outside the block appear as plain context in their new form, so
 ///   the model explains this block only.
 pub fn snippet(diff: &FileDiff, start: usize, end: usize, context: usize) -> String {
-    let from = start.saturating_sub(context);
-    let to = (end + context + 1).min(diff.lines.len());
-    diff.lines[from..to]
-        .iter()
-        .enumerate()
-        .filter_map(|(k, l)| {
-            let inside = (start..=end).contains(&(from + k));
-            let mark = match l.kind {
-                Kind::Ctx => ' ',
-                _ if l.comment => return None,
-                Kind::Add if inside => '+',
-                Kind::Del if inside => '-',
-                Kind::Add => ' ',
-                Kind::Del => return None,
-            };
-            Some(format!("{mark} {}", l.text))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+    let inside = |i: usize| (start..=end).contains(&i);
+    // How line `i` appears in the snippet, if at all.
+    let render = |i: usize| -> Option<String> {
+        let l = &diff.lines[i];
+        let mark = match l.kind {
+            _ if l.comment => return None,
+            Kind::Ctx => ' ',
+            Kind::Add if inside(i) => '+',
+            Kind::Del if inside(i) => '-',
+            Kind::Add => ' ',
+            Kind::Del => return None,
+        };
+        Some(format!("{mark} {}", l.text))
+    };
+    let before: Vec<String> = (0..start).rev().filter_map(render).take(context).collect();
+    let after = (end + 1..diff.lines.len()).filter_map(render).take(context);
+    before.into_iter().rev().chain((start..=end).filter_map(render)).chain(after).collect::<Vec<_>>().join("\n")
 }
 
 /// Split each block into sections of at most `max` changed code lines, the
@@ -145,20 +144,23 @@ pub fn command_line(cfg: &ExplainConfig) -> Result<(Vec<String>, Option<Vec<Stri
 
 /// Short label for the UI, e.g. "claude · haiku".
 pub fn label(cfg: &ExplainConfig) -> String {
-    let base = match identity(cfg) {
+    match identity(cfg) {
         Ok(_) => match cfg.provider {
             Provider::Claude => format!("claude · {}", cfg.model.as_deref().unwrap_or("haiku")),
             Provider::Ollama => format!("ollama · {}", cfg.model.as_deref().unwrap_or("")),
             Provider::Command => cfg.command.clone().unwrap_or_default(),
         },
-        Err(e) => return format!("not configured: {e}"),
-    };
-    let prompt = match (&cfg.prompt_file, variant(cfg)) {
+        Err(e) => format!("not configured: {e}"),
+    }
+}
+
+/// Which prompt is in use, for the terminal (`purr --explain`); the panel doesn't show it.
+pub fn prompt_label(cfg: &ExplainConfig) -> &'static str {
+    match (&cfg.prompt_file, variant(cfg)) {
         (Some(_), _) => "own prompt",
         (None, PromptVariant::Short) => "short prompt",
         (None, _) => "full prompt",
-    };
-    format!("{base} · {prompt}")
+    }
 }
 
 /// Answer with the configured provider, retrying once with the fallback argv
@@ -495,7 +497,23 @@ mod tests {
             b"// keep\n// This function is great\nfn a() { b() }\n",
         );
         assert_eq!(d.hunks.len(), 1);
-        assert_eq!(snippet(&d, d.hunks[0].start, d.hunks[0].end, 5), "  // keep\n- fn a() {}\n+ fn a() { b() }");
+        assert_eq!(snippet(&d, d.hunks[0].start, d.hunks[0].end, 5), "- fn a() {}\n+ fn a() { b() }");
+    }
+
+    #[test]
+    fn context_skips_comment_lines() {
+        let old = "a\n// one\nb\n// two\nc\nX\nd\n";
+        let new = old.replace("X\n", "Y\n");
+        let d = crate::diff::build(
+            &crate::git::ChangedFile {
+                path: "a.rs".into(), old_path: None, status: "M".into(), old_blob: None, new_blob: None,
+                old_mode: "100644".into(), new_mode: "100644".into(), additions: None, deletions: None,
+                comment_additions: None, comment_deletions: None, binary: false,
+            },
+            old.as_bytes(),
+            new.as_bytes(),
+        );
+        assert_eq!(snippet(&d, d.hunks[0].start, d.hunks[0].end, 2), "  b\n  c\n- X\n+ Y\n  d");
     }
 
     #[test]
@@ -539,8 +557,9 @@ mod tests {
         assert_eq!(variant(&ollama), PromptVariant::Full);
         let short = ExplainConfig { prompt: PromptVariant::Short, ..ollama.clone() };
         assert_eq!(template(&short).unwrap(), SHORT_PROMPT);
-        assert!(label(&short).ends_with("short prompt"));
-        assert!(label(&ollama).ends_with("full prompt"));
+        assert_eq!(prompt_label(&short), "short prompt");
+        assert_eq!(prompt_label(&ollama), "full prompt");
+        assert_eq!(label(&ollama), "ollama · m");
 
         // The short prompt fills the same placeholders, keeps them at the end,
         // and is much smaller.

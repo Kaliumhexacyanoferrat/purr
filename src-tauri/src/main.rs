@@ -1,5 +1,7 @@
 mod comments;
 mod config;
+#[cfg(unix)]
+mod detach;
 mod diff;
 mod editor;
 mod explain;
@@ -7,7 +9,7 @@ mod git;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::Context;
 use clap::Parser;
@@ -52,6 +54,10 @@ struct Cli {
     /// "full", "short", or (no value) the one your config uses
     #[arg(long, value_name = "VARIANT", num_args = 0..=1, default_missing_value = "configured")]
     print_explain_prompt: Option<String>,
+    /// Keep the window attached to the terminal (by default purr returns to the
+    /// prompt once the window opens; debug builds always stay attached)
+    #[arg(long)]
+    foreground: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -82,14 +88,45 @@ struct Session {
 struct App {
     git: Git,
     config: Config,
+    /// The refs under review, as given (branch names follow new commits).
+    base_ref: String,
+    feature_ref: String,
+    /// Swapped as a whole by `refresh` when either ref moves.
+    review: RwLock<Arc<Review>>,
+    refreshing: Mutex<()>,
+}
+
+/// One snapshot of the review: the session and every file's diff, computed up front.
+struct Review {
     session: Session,
-    /// Every file's diff, computed up front.
     diffs: HashMap<String, FileDiff>,
 }
 
 type AppState = Arc<App>;
 
 impl App {
+    fn review(&self) -> Arc<Review> {
+        self.review.read().unwrap().clone()
+    }
+
+    /// Re-read both refs; if either moved, recompute the review and return the
+    /// new session. `None` means nothing changed.
+    fn refresh(&self) -> anyhow::Result<Option<Session>> {
+        let _one_at_a_time = self.refreshing.lock().unwrap();
+        let cur = self.review();
+        let feature_sha = self.git.rev_parse(&self.feature_ref)?;
+        let base_sha = self.git.rev_parse(&self.base_ref)?;
+        if feature_sha == cur.session.feature_sha && base_sha == cur.session.base_sha {
+            return Ok(None);
+        }
+        let (merge_base, files, diffs) = compute_review(&self.git, &base_sha, &feature_sha)?;
+        let session = Session { feature_sha, base_sha, merge_base, files, ..cur.session.clone() };
+        *self.review.write().unwrap() = Arc::new(Review { session: session.clone(), diffs });
+        Ok(Some(session))
+    }
+}
+
+impl Review {
     fn file(&self, path: &str) -> anyhow::Result<&ChangedFile> {
         self.session
             .files
@@ -105,13 +142,24 @@ impl App {
 
 #[tauri::command]
 fn get_session(state: State<'_, AppState>) -> Session {
-    state.session.clone()
+    state.review().session.clone()
+}
+
+/// Check whether the base or feature branch moved (e.g. you committed in your
+/// editor) and, if so, recompute. Returns the new session, or null if unchanged.
+#[tauri::command]
+async fn refresh(state: State<'_, AppState>) -> Result<Option<Session>, String> {
+    let app = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || app.refresh())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
 }
 
 #[tauri::command]
 async fn get_file_diff(state: State<'_, AppState>, path: String) -> Result<FileDiff, String> {
     let app = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || app.diff(&path).cloned())
+    tauri::async_runtime::spawn_blocking(move || app.review().diff(&path).cloned())
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{e:#}"))
@@ -132,7 +180,8 @@ async fn explain(
     let app = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<String> {
         let cfg = &app.config.explain;
-        let diff = app.diff(&path)?;
+        let review = app.review();
+        let diff = review.diff(&path)?;
         if start > end || end >= diff.lines.len() {
             anyhow::bail!("lines {start}..{end} are outside {path}");
         }
@@ -158,8 +207,9 @@ async fn explain(
 async fn open_in_editor(state: State<'_, AppState>, path: String, line: u32) -> Result<String, String> {
     let app = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<String> {
-        app.file(&path)?;
-        let sha = &app.session.feature_sha;
+        let review = app.review();
+        review.file(&path)?;
+        let sha = &review.session.feature_sha;
         let checked_out = app.git.head().as_deref() == Some(sha.as_str());
         let use_worktree = match app.config.open_in {
             OpenIn::Checkout => false,
@@ -238,9 +288,7 @@ fn prepare(cli: &Cli) -> anyhow::Result<App> {
     if feature_sha == base_sha && cli.feature.is_none() {
         anyhow::bail!("you are on {base} itself; check out a feature branch or run: purr <base> <feature>");
     }
-    let merge_base = git.merge_base(&base_sha, &feature_sha)?;
-    let mut files = git.changed_files(&merge_base, &feature_sha)?;
-    let diffs = compute_diffs(&git, &mut files)?;
+    let (merge_base, files, diffs) = compute_review(&git, &base_sha, &feature_sha)?;
 
     let mut exclude = config.exclude.clone();
     for x in cli.exclude.iter().map(|s| s.trim()).filter(|s| !s.is_empty()) {
@@ -271,16 +319,42 @@ fn prepare(cli: &Cli) -> anyhow::Result<App> {
         explain_open: config.explain.open,
         explain_section_lines: config.explain.section_lines.max(1),
     };
-    Ok(App { git, config, session, diffs })
+    Ok(App {
+        git,
+        config,
+        base_ref: session.base.clone(),
+        feature_ref: session.feature.clone(),
+        review: RwLock::new(Arc::new(Review { session, diffs })),
+        refreshing: Mutex::new(()),
+    })
+}
+
+/// Merge-base, changed files and their diffs for `base_sha`..`feature_sha`.
+fn compute_review(
+    git: &Git,
+    base_sha: &str,
+    feature_sha: &str,
+) -> anyhow::Result<(String, Vec<ChangedFile>, HashMap<String, FileDiff>)> {
+    let merge_base = git.merge_base(base_sha, feature_sha)?;
+    let mut files = git.changed_files(&merge_base, feature_sha)?;
+    let diffs = compute_diffs(git, &mut files)?;
+    Ok((merge_base, files, diffs))
 }
 
 fn explain_in_terminal(app: &App, path: &str) -> anyhow::Result<()> {
     use std::io::Write;
     let cfg = &app.config.explain;
-    let diff = app.diff(path)?;
+    let review = app.review();
+    let diff = review.diff(path)?;
     let template = explain::template(cfg)?;
     let sections = explain::sections(diff, cfg.section_lines);
-    eprintln!("{} · {} section(s) · {}", path, sections.len(), explain::label(cfg));
+    eprintln!(
+        "{} · {} section(s) · {} · {}",
+        path,
+        sections.len(),
+        explain::label(cfg),
+        explain::prompt_label(cfg)
+    );
     for (start, end) in sections {
         let line = |i: usize| diff.lines[i].new.or(diff.lines[i].old).unwrap_or(0);
         println!("\n## Lines {}–{}\n", line(start), line(end));
@@ -325,6 +399,12 @@ fn main() {
         print!("{}", explain::builtin(v));
         return;
     }
+    // GUI mode hands the terminal back once the window opens (see detach.rs).
+    #[cfg(unix)]
+    if cli.explain.is_none() && !cli.json && !cli.foreground && !cfg!(debug_assertions) && !detach::is_child() {
+        std::process::exit(detach::spawn_and_wait());
+    }
+
     let app = match prepare(&cli) {
         Ok(a) => a,
         Err(e) => {
@@ -341,23 +421,29 @@ fn main() {
         return;
     }
 
+    let review = app.review();
     if cli.json {
-        let diffs: Vec<_> = app.session.files.iter().filter_map(|f| app.diffs.get(&f.path)).collect();
-        let out = serde_json::json!({ "session": app.session, "diffs": diffs });
+        let diffs: Vec<_> = review.session.files.iter().filter_map(|f| review.diffs.get(&f.path)).collect();
+        let out = serde_json::json!({ "session": review.session, "diffs": diffs });
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
         return;
     }
 
-    if app.session.files.is_empty() {
-        eprintln!("purr: no changes between {} and {}", app.session.base, app.session.feature);
+    if review.session.files.is_empty() {
+        eprintln!("purr: no changes between {} and {}", review.session.base, review.session.feature);
         return;
     }
 
-    let s = &app.session;
+    #[cfg(unix)]
+    if detach::is_child() {
+        detach::release_terminal();
+    }
+
+    let s = &review.session;
     let title = format!("purr · {} ← {} · {}", s.feature, s.base, s.repo_name);
     tauri::Builder::default()
         .manage::<AppState>(Arc::new(app))
-        .invoke_handler(tauri::generate_handler![get_session, get_file_diff, open_in_editor, explain])
+        .invoke_handler(tauri::generate_handler![get_session, get_file_diff, open_in_editor, explain, refresh])
         .setup(move |app| {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title(&title);
@@ -367,4 +453,61 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running purr");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sh(dir: &std::path::Path, args: &[&str]) {
+        let ok = std::process::Command::new("git").args(args).current_dir(dir).status().unwrap().success();
+        assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn refresh_follows_new_commits() {
+        let repo = std::env::temp_dir().join(format!("purr-refresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [&["init", "-q", "-b", "main"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"]] {
+            sh(&repo, args);
+        }
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-qm", "base"]);
+        sh(&repo, &["checkout", "-qb", "feature"]);
+        std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+        sh(&repo, &["commit", "-qam", "feat"]);
+
+        let git = Git { root: repo.clone() };
+        let (feature_sha, base_sha) = (git.rev_parse("feature").unwrap(), git.rev_parse("main").unwrap());
+        let (merge_base, files, diffs) = compute_review(&git, &base_sha, &feature_sha).unwrap();
+        let session = Session {
+            repo_root: String::new(), repo_name: String::new(), feature: "feature".into(), base: "main".into(),
+            feature_sha, base_sha, merge_base, files, exclude: vec![], context_lines: 3, hide_removed: false,
+            wrap: true, hide_comments: false, appearance: config::Appearance::Dark, dark_theme: String::new(),
+            light_theme: String::new(), editor: String::new(), explain_label: String::new(), explain_open: false,
+            explain_section_lines: 10,
+        };
+        let app = App {
+            git,
+            config: Config::default(),
+            base_ref: "main".into(),
+            feature_ref: "feature".into(),
+            review: RwLock::new(Arc::new(Review { session, diffs })),
+            refreshing: Mutex::new(()),
+        };
+        assert!(app.refresh().unwrap().is_none(), "nothing moved");
+
+        std::fs::write(repo.join("b.txt"), "new\n").unwrap();
+        sh(&repo, &["add", "-A"]);
+        sh(&repo, &["commit", "-qm", "more"]);
+        let s = app.refresh().unwrap().expect("feature moved");
+        let paths: Vec<_> = s.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["a.txt", "b.txt"]);
+        assert_eq!(s.feature, "feature");
+        assert!(app.review().diff("b.txt").is_ok());
+        assert!(app.refresh().unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&repo);
+    }
 }

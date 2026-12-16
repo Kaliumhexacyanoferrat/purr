@@ -38,6 +38,13 @@ export function requestExplain(path: string, r: Range) {
   );
 }
 
+/** Drop sections and answers of files whose diff changed: their line ranges no longer apply. */
+export function forgetExplains(paths: string[]) {
+  const gone = new Set(paths);
+  setRequested(produce((s) => gone.forEach((p) => delete s[p])));
+  setResults(produce((s) => Object.keys(s).forEach((k) => gone.has(k.split("\u0000")[0]) && delete s[k])));
+}
+
 function remove(path: string, r: Range) {
   setRequested(
     produce((s) => {
@@ -71,8 +78,8 @@ export default function ExplainPanel(props: {
           when={props.diff && list().length}
           fallback={
             <div class="notice">
-              Hover a changed line and click <span class="ex-btn static">?</span> in the gutter, or press <kbd>e</kbd>, to explain
-              that section.
+              Hover a changed line and press <kbd>e</kbd> (or click <kbd>e</kbd>xplain at its right edge) to explain that
+              section.
             </div>
           }
         >
@@ -80,12 +87,19 @@ export default function ExplainPanel(props: {
             {(r) => {
               const d = props.diff!;
               const res = () => results[key(d.path, r)];
+              // A removed card never gets mouseleave, so clear its highlight on the way out.
+              let hovered = false;
+              const hover = (on: boolean) => {
+                hovered = on;
+                props.onHover(on ? r : null);
+              };
+              onCleanup(() => hovered && props.onHover(null));
               return (
                 <section
                   class="card"
                   id={`ex-${r.start}-${r.end}`}
-                  onMouseEnter={() => props.onHover(r)}
-                  onMouseLeave={() => props.onHover(null)}
+                  onMouseEnter={() => hover(true)}
+                  onMouseLeave={() => hover(false)}
                 >
                   <div class="card-head">
                     <button class="link mono" onClick={() => props.onJump(r)} title="Scroll to these lines">

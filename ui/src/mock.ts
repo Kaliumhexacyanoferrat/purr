@@ -8,6 +8,7 @@ export async function install() {
   mockIPC((cmd, args: any) => {
     if (cmd === "get_session") return data.session;
     if (cmd === "get_file_diff") return data.diffs.find((d: any) => d.path === args.path);
+    if (cmd === "refresh") return null;
     if (cmd === "open_in_editor") return `(mock) would open ${args.path}:${args.line}`;
     if (cmd === "explain")
       return new Promise((r) =>
