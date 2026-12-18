@@ -153,7 +153,7 @@ impl Default for Config {
             hide_comments: false,
             open_in: OpenIn::Auto,
             base: None,
-            appearance: Appearance::Dark,
+            appearance: Appearance::Light,
             dark_theme: "github-dark-default".into(),
             light_theme: "github-light-default".into(),
             explain: ExplainConfig::default(),

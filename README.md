@@ -2,9 +2,9 @@
 
 A fast, local, single-player PR review tool. No comments, no social features: just reading code well. Purrs along on your machine. 🐈
 
-![purr reviewing a branch in dark mode, with a plain-English walkthrough of the hovered section in the Explain panel](assets/screenshots/explain-dark.png)
+![purr reviewing a branch, with a plain-English walkthrough of the hovered section in the Explain panel](assets/screenshots/explain-light.png)
 
-![purr in light mode with removed lines hidden: dashed hairlines mark where code was removed](assets/screenshots/hide-removed-light.png)
+![purr in dark mode with removed lines hidden: dashed hairlines mark where code was removed](assets/screenshots/hide-removed-dark.png)
 
 ## 😺 Why purr
 

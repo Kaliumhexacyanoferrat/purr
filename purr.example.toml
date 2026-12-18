@@ -26,8 +26,8 @@ wrap = true
 #   "worktree" always a worktree at the feature commit (~/.cache/purr/worktrees)
 open_in = "auto"
 
-# "dark", "light", or "auto" (follow the OS setting)
-appearance = "dark"
+# "light" (default), "dark", or "auto" (follow the OS setting)
+appearance = "light"
 
 # Syntax themes per mode, any Shiki theme name:
 #   dark:  github-dark-default, one-dark-pro, vitesse-dark, catppuccin-mocha, ...
