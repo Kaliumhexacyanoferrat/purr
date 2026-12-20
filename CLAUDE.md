@@ -10,6 +10,7 @@ make build    # UI build + release binary with the UI embedded → target/releas
 make install  # same, installed to ~/.cargo/bin/purr
 make app      # macOS bundle: target/release/bundle/macos/purr.app (Tauri CLI from ui/node_modules)
 make install-mac  # purr.app → /Applications + launcher script → ~/.local/bin/purr (Dock shows the icon)
+git tag v0.2.0 && git push origin v0.2.0   # release: .github/workflows/release.yml builds every OS, attaches binaries to a GitHub release
 make dev REPO=<repo> ARGS="<base> <feature>"   # Vite hot reload + cargo run
 purr                                           # checked-out branch vs main (or master)
 purr --explain <file>                          # run the explain prompt in the terminal (real provider)

@@ -1,0 +1,156 @@
+name: Release
+
+# Push a tag like v0.2.0 to build every platform and publish a GitHub release.
+# Run it by hand (workflow_dispatch) to build the artifacts without publishing.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+          - name: linux-aarch64
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            bundles: deb,appimage
+          - name: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app
+          - name: macos-x86_64
+            os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: app
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      # actions/checkout can't fetch from a SHA-256 repository (it inits a SHA-1 one).
+      - name: Checkout
+        shell: bash
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          git -c protocol.version=2 fetch -q --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --oneline
+
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${GITHUB_REF_NAME#v}"
+            # Stamp the tag's version into the build, so `purr --version` and the bundles match it.
+            # No /g: only the first match, the package's own version.
+            V="$version" perl -0pi.bak -e 's/^version = "[^"]*"/version = "$ENV{V}"/m' src-tauri/Cargo.toml
+            V="$version" perl -0pi.bak -e 's/^  "version": "[^"]*"/  "version": "$ENV{V}"/m' src-tauri/tauri.conf.json
+            rm src-tauri/*.bak
+            git diff --stat
+          else
+            version="dev-${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "PKG=purr-$version-${{ matrix.name }}" >> "$GITHUB_ENV"
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev patchelf file xdg-utils
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Build UI
+        working-directory: ui
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Build with bundles
+        if: matrix.bundles
+        run: ui/node_modules/.bin/tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+      - name: Build binary
+        if: ${{ !matrix.bundles }}
+        run: cargo build --release --features custom-protocol --target ${{ matrix.target }}
+
+      - name: Package
+        run: |
+          out="target/${{ matrix.target }}/release"
+          mkdir -p dist "$PKG"
+          cp LICENSE README.md "$PKG/"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            cp "$out/purr.exe" "$PKG/"
+            7z a "dist/$PKG.zip" "$PKG" > /dev/null
+          else
+            cp "$out/purr" "$PKG/"
+            tar -czf "dist/$PKG.tar.gz" "$PKG"
+          fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            ditto -c -k --keepParent "$out/bundle/macos/purr.app" "dist/$PKG.app.zip"
+          fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            cp "$out"/bundle/deb/*.deb "dist/$PKG.deb"
+            cp "$out"/bundle/appimage/*.AppImage "dist/$PKG.AppImage"
+          fi
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PKG }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=()
+          [[ "$TAG" == *-* ]] && flags+=(--prerelease)   # v1.0.0-rc.1 and the like
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "purr $TAG" --generate-notes --verify-tag "${flags[@]}"
