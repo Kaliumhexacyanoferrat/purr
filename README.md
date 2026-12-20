@@ -20,6 +20,16 @@ Hover a changed line and press `e` for a structured, plain-English walkthrough o
 🔍 **See as much or as little context as you need, and jump to your editor.**
 Expand any collapsed section, change the context size with `+`/`−`, or switch to the full file. Ctrl/⌘+click any line to open it in your favourite editor at that line.
 
+## Install
+
+Download a build for your platform from the [releases page](https://github.com/tautvilas/purr/releases/latest) and put `purr` (`purr.exe` on Windows) on your `PATH`.
+
+- **macOS:** `purr-…-macos-aarch64` (Apple silicon) or `-macos-x86_64` (Intel). The builds aren't signed, so clear the quarantine flag once: `xattr -d com.apple.quarantine purr`. For the Dock icon, use the `.app.zip` the same way as `make install-mac`: put `purr.app` in `/Applications` and make `purr` a launcher for `purr.app/Contents/MacOS/purr`.
+- **Linux:** the `.deb` installs the WebKitGTK it needs. The plain binary needs `libwebkit2gtk-4.1` installed. The `.AppImage` is self-contained.
+- **Windows:** needs WebView2, which comes with Windows 10 and 11. The terminal stays busy until the window closes.
+
+To build from source instead, see [Building](#building).
+
 ## Usage
 
 ```
@@ -111,6 +121,8 @@ make install                                   # builds UI + installs ~/.cargo/b
 make dev REPO=~/code/project ARGS="main my-branch"   # hot-reloading UI
 make test
 ```
+
+Releases are built by GitHub Actions: pushing a tag like `v0.2.0` builds every platform and publishes a GitHub release with the binaries attached, stamped with the tag's version. CI runs the tests on every pull request and on `main`.
 
 To work on the UI in a plain browser, without Tauri, dump a session and run Vite:
 
