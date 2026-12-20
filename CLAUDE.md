@@ -8,7 +8,7 @@ A local, single-player PR review desktop app: `purr [base] [feature]`. A Rust co
 make test     # cargo test + tsc --noEmit. Run before calling work done
 make build    # UI build + release binary with the UI embedded → target/release/purr
 make install  # same, installed to ~/.cargo/bin/purr
-git tag v0.2.0 && git push origin v0.2.0   # release: .github/workflows/release.yml builds every OS, attaches binaries to a GitHub release
+make release  # scripts/release.sh: bump patch (BUMP=minor|major|1.2.3) in Cargo.toml, tauri.conf.json, Cargo.lock; commit, tag, push → release.yml builds every OS
 make dev REPO=<repo> ARGS="<base> <feature>"   # Vite hot reload + cargo run
 purr                                           # checked-out branch vs main (or master)
 purr --explain <file>                          # run the explain prompt in the terminal (real provider)

@@ -1,5 +1,5 @@
 # purr: PR review for the AI age
-.PHONY: ui install build dev test
+.PHONY: ui install build dev test release
 REPO ?= .
 
 ui:
@@ -21,3 +21,8 @@ dev:
 test:
 	cargo test
 	cd ui && bunx tsc --noEmit
+
+# Bump the patch version, commit, tag and push (triggers the release workflow).
+# make release BUMP=minor | BUMP=major | BUMP=1.2.3
+release:
+	scripts/release.sh $(BUMP)

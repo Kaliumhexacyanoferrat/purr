@@ -114,7 +114,7 @@ make dev REPO=~/code/project ARGS="main my-branch"   # hot-reloading UI
 make test
 ```
 
-Releases are built by GitHub Actions: pushing a tag like `v0.2.0` builds every platform and publishes a GitHub release with the binaries attached, stamped with the tag's version. CI runs the tests on every pull request and on `main`.
+Releases are built by GitHub Actions. `make release` bumps the patch version (`BUMP=minor`, `major` or `1.2.3` for others), commits, tags and pushes after asking. The pushed tag (like `v0.2.0`) builds every platform and publishes a GitHub release with the binaries attached, stamped with the tag's version. CI runs the tests on every pull request and on `main`.
 
 To work on the UI in a plain browser, without Tauri, dump a session and run Vite:
 
