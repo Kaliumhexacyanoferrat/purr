@@ -592,9 +592,31 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let handle = std::thread::spawn(move || {
             let (mut sock, _) = listener.accept().unwrap();
-            let mut req = vec![0u8; 65536];
-            let n = sock.read(&mut req).unwrap();
-            let req = String::from_utf8_lossy(&req[..n]).into_owned();
+            // Headers and body can arrive in separate reads (they do on Linux),
+            // so read until the whole body announced by Content-Length is in.
+            let mut req = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = sock.read(&mut buf).unwrap();
+                req.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&req);
+                if n == 0 {
+                    break;
+                }
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len = text[..end]
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length").then(|| v.trim().parse::<usize>().ok())?
+                        })
+                        .unwrap_or(0);
+                    if req.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+            }
+            let req = String::from_utf8_lossy(&req).into_owned();
             let _ = sock.write_all(reply.as_bytes());
             req
         });
