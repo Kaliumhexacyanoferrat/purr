@@ -1,5 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 /// Where ctrl+click opens files.
@@ -168,7 +169,7 @@ pub fn config_path() -> Option<PathBuf> {
     }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+        .or_else(|| home_dir().map(|h| h.join(".config")))?;
     Some(base.join("purr").join("config.toml"))
 }
 
@@ -186,10 +187,44 @@ pub fn load() -> Result<Config> {
     }
 }
 
-/// `~/x` -> `$HOME/x`. Absolute paths stay as they are after `join`.
+/// `$XDG_CACHE_HOME/purr`, else `~/.cache/purr`.
+pub fn cache_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".cache")))?;
+    Some(base.join("purr"))
+}
+
+/// `$HOME`, else `%USERPROFILE%`: native Windows usually has no `HOME`
+/// (Git Bash and WSL set it).
+pub fn home_dir() -> Option<PathBuf> {
+    home_from(|k| std::env::var_os(k))
+}
+
+fn home_from(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    ["HOME", "USERPROFILE"].into_iter().filter_map(var).find(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// `~/x` -> `<home>/x`. Absolute paths stay as they are after `join`.
 fn expand_home(p: &std::path::Path) -> PathBuf {
-    match (p.strip_prefix("~"), std::env::var_os("HOME")) {
-        (Ok(rest), Some(home)) => PathBuf::from(home).join(rest),
+    match (p.strip_prefix("~"), home_dir()) {
+        (Ok(rest), Some(home)) => home.join(rest),
         _ => p.to_path_buf(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn home_falls_back_to_userprofile() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v))
+        };
+        assert_eq!(home_from(env(&[("HOME", "/h"), ("USERPROFILE", r"C:\u")])), Some("/h".into()));
+        assert_eq!(home_from(env(&[("USERPROFILE", r"C:\u")])), Some(r"C:\u".into()));
+        assert_eq!(home_from(env(&[("HOME", ""), ("USERPROFILE", r"C:\u")])), Some(r"C:\u".into()));
+        assert_eq!(home_from(env(&[])), None);
     }
 }

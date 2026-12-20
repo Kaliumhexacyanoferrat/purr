@@ -225,10 +225,7 @@ fn language(path: &str) -> &'static str {
 }
 
 fn cache_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
-    Some(base.join("purr").join("explain"))
+    Some(crate::config::cache_dir()?.join("explain"))
 }
 
 /// Stable 64-bit FNV-1a, so cache keys survive Rust upgrades.

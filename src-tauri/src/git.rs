@@ -201,14 +201,12 @@ impl Git {
     /// editor sees exactly the reviewed content even when the feature branch
     /// isn't checked out.
     pub fn ensure_worktree(&self, sha: &str) -> Result<PathBuf> {
-        let cache = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-            .context("cannot locate a cache directory (HOME unset)")?;
+        let cache = crate::config::cache_dir()
+            .context("cannot locate a cache directory (set HOME, USERPROFILE or XDG_CACHE_HOME)")?;
         let mut h = std::collections::hash_map::DefaultHasher::new();
         self.root.hash(&mut h);
         let name = self.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let dir = cache.join("purr").join("worktrees").join(format!("{name}-{:08x}", h.finish() as u32));
+        let dir = cache.join("worktrees").join(format!("{name}-{:08x}", h.finish() as u32));
 
         if dir.join(".git").exists() {
             run_in(Some(&dir), &["checkout", "--quiet", "--detach", "--force", sha])?;
