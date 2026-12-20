@@ -32,11 +32,9 @@ jobs:
           - name: macos-aarch64
             os: macos-latest
             target: aarch64-apple-darwin
-            bundles: app
           - name: macos-x86_64
             os: macos-latest
             target: x86_64-apple-darwin
-            bundles: app
           - name: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -112,9 +110,6 @@ jobs:
           else
             cp "$out/purr" "$PKG/"
             tar -czf "dist/$PKG.tar.gz" "$PKG"
-          fi
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            ditto -c -k --keepParent "$out/bundle/macos/purr.app" "dist/$PKG.app.zip"
           fi
           if [[ "$RUNNER_OS" == Linux ]]; then
             cp "$out"/bundle/deb/*.deb "dist/$PKG.deb"

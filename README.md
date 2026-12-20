@@ -24,7 +24,7 @@ Expand any collapsed section, change the context size with `+`/`−`, or switch 
 
 Download a build for your platform from the [releases page](https://github.com/tautvilas/purr/releases/latest) and put `purr` (`purr.exe` on Windows) on your `PATH`.
 
-- **macOS:** `purr-…-macos-aarch64` (Apple silicon) or `-macos-x86_64` (Intel). The builds aren't signed, so clear the quarantine flag once: `xattr -d com.apple.quarantine purr`. For the Dock icon, use the `.app.zip` the same way as `make install-mac`: put `purr.app` in `/Applications` and make `purr` a launcher for `purr.app/Contents/MacOS/purr`.
+- **macOS:** `purr-…-macos-aarch64` (Apple silicon) or `-macos-x86_64` (Intel). The builds aren't signed, so clear the quarantine flag once: `xattr -d com.apple.quarantine purr`.
 - **Linux:** the `.deb` installs the WebKitGTK it needs. The plain binary needs `libwebkit2gtk-4.1` installed. The `.AppImage` is self-contained.
 - **Windows:** needs WebView2, which comes with Windows 10 and 11. The terminal stays busy until the window closes.
 
@@ -107,16 +107,6 @@ To customise one, run `purr --print-explain-prompt short > ~/.config/purr/explai
 ## Building
 
 Requires Rust, Bun and git.
-
-On macOS, install it as an app so the Dock shows its icon:
-
-```
-make install-mac    # builds purr.app → /Applications, launcher → ~/.local/bin/purr
-```
-
-You keep running `purr` from a terminal inside a repo. The launcher starts the binary inside `purr.app`, so macOS shows it as the app, with its icon. Override the locations with `make install-mac APP_DIR=~/Applications BIN_DIR=/usr/local/bin`. Opening `purr.app` from Finder does nothing useful, because it needs a repo to start in.
-
-Other platforms, or a plain binary without an app bundle:
 
 ```
 make install                                   # builds UI + installs ~/.cargo/bin/purr

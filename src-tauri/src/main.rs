@@ -3,6 +3,8 @@ mod config;
 #[cfg(unix)]
 mod detach;
 mod diff;
+#[cfg(target_os = "macos")]
+mod dock;
 mod editor;
 mod explain;
 mod git;
@@ -506,6 +508,8 @@ fn main() {
         .manage::<AppState>(Arc::new(app))
         .invoke_handler(tauri::generate_handler![get_session, get_file_diff, open_in_editor, explain, refresh])
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            dock::set_icon();
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title(&title);
                 let _ = w.set_focus();

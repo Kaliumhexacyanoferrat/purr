@@ -8,8 +8,6 @@ A local, single-player PR review desktop app: `purr [base] [feature]`. A Rust co
 make test     # cargo test + tsc --noEmit. Run before calling work done
 make build    # UI build + release binary with the UI embedded → target/release/purr
 make install  # same, installed to ~/.cargo/bin/purr
-make app      # macOS bundle: target/release/bundle/macos/purr.app (Tauri CLI from ui/node_modules)
-make install-mac  # purr.app → /Applications + launcher script → ~/.local/bin/purr (Dock shows the icon)
 git tag v0.2.0 && git push origin v0.2.0   # release: .github/workflows/release.yml builds every OS, attaches binaries to a GitHub release
 make dev REPO=<repo> ARGS="<base> <feature>"   # Vite hot reload + cargo run
 purr                                           # checked-out branch vs main (or master)
@@ -23,6 +21,7 @@ Use **bun** for the UI (not npm or yarn). Use `cargo` from the workspace root.
 
 - `src-tauri/src/main.rs`: CLI (clap), `Session`, Tauri commands (`get_session`, `get_file_diff`, `open_in_editor`)
 - `src-tauri/src/detach.rs`: GUI mode re-runs purr as a child in its own session (`setsid`). The child keeps the terminal's stderr through `prepare`, so errors still print and exit 1, then writes `ok` to a pipe and moves its stdio to /dev/null, and the parent exits 0. Skipped for `--json`, `--explain`, `--foreground` and debug builds (`make dev`)
+- `src-tauri/src/dock.rs`: macOS only. Sets the Dock icon at startup from the embedded `icons/icon.icns`, since macOS takes it only from app bundles and purr ships as a bare binary
 - `src-tauri/src/git.rs`: all git access, by shelling out to the `git` CLI
 - `src-tauri/src/diff.rs`: merged full-file diff (`similar`, patience)
 - `src-tauri/src/editor.rs`: editor template (`{file}`, `{line}`) and launch
@@ -98,7 +97,7 @@ The URL hash selects a file. Afterwards, stop the Vite process you started and d
 
 ## Branding
 
-The paw (`ui/src/Paw.tsx`, `assets/paw.svg`, `ui/public/paw.svg`) is PURR's mark, in bean pink `#F28FAA`. The app icon is a playful white kitty paw reaching in from the bottom-right, with a grey outline (`#8C8682`) and pink beans (`#F7A6BA`), on a white tile. `src-tauri/icons/` is rendered from `assets/app-icon.svg` with headless Chrome (`--default-background-color=00000000`). After changing the SVG, re-render it at 1024 px and run `ui/node_modules/.bin/tauri icon <png> -o src-tauri/icons`. Then delete the generated `android/`, `ios/` and `Square*`/`StoreLogo` files; only the desktop icons are used. The Dock icon only appears when running from the `.app` bundle.
+The paw (`ui/src/Paw.tsx`, `assets/paw.svg`, `ui/public/paw.svg`) is PURR's mark, in bean pink `#F28FAA`. The app icon is a playful white kitty paw reaching in from the bottom-right, with a grey outline (`#8C8682`) and pink beans (`#F7A6BA`), on a white tile. `src-tauri/icons/` is rendered from `assets/app-icon.svg` with headless Chrome (`--default-background-color=00000000`). After changing the SVG, re-render it at 1024 px and run `ui/node_modules/.bin/tauri icon <png> -o src-tauri/icons`. Then delete the generated `android/`, `ios/` and `Square*`/`StoreLogo` files; only the desktop icons are used. macOS shows a Dock icon only for app bundles, so `src-tauri/src/dock.rs` sets it at startup from the embedded `icon.icns`; there is no `.app` install.
 
 ## Environment gotchas
 
