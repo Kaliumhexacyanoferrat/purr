@@ -85,6 +85,8 @@ The diff runs from the merge-base of the two branches to the feature branch, lik
 
 `~/.config/purr/config.toml`. See [`purr.example.toml`](purr.example.toml) for every option, including `appearance = "dark" | "light" | "auto"` and the editor command.
 
+On Windows, `~` is `%USERPROFILE%` unless `HOME` is set, so the config lives in `%USERPROFILE%\.config\purr\config.toml` and the caches in `%USERPROFILE%\.cache\purr`.
+
 ### Explain
 
 ```toml
