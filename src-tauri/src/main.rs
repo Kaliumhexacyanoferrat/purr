@@ -47,6 +47,9 @@ struct Cli {
     /// Start with line wrapping off
     #[arg(long)]
     no_wrap: bool,
+    /// Start in full-file view
+    #[arg(long)]
+    full_file: bool,
     /// Run as if purr was started in DIR
     #[arg(short = 'C', value_name = "DIR")]
     repo: Option<PathBuf>,
@@ -86,6 +89,7 @@ struct Session {
     context_lines: usize,
     hide_removed: bool,
     wrap: bool,
+    full_file: bool,
     hide_comments: bool,
     appearance: config::Appearance,
     dark_theme: String,
@@ -347,6 +351,7 @@ fn prepare(cli: &Cli) -> anyhow::Result<App> {
         context_lines: cli.context.unwrap_or(config.context_lines),
         hide_removed: cli.hide_removed || config.hide_removed,
         wrap: config.wrap && !cli.no_wrap,
+        full_file: cli.full_file || config.full_file,
         hide_comments: config.hide_comments,
         appearance: config.appearance,
         dark_theme: config.dark_theme.clone(),
@@ -537,7 +542,7 @@ mod tests {
             repo_root: String::new(), repo_name: String::new(), feature: feature.into(), base: base.into(),
             feature_sha: t.feature_sha, base_sha: t.base_sha, merge_base: t.merge_base, uncommitted, files,
             exclude: vec![], cli_exclude: vec![], context_lines: 3, hide_removed: false,
-            wrap: true, hide_comments: false, appearance: config::Appearance::Dark, dark_theme: String::new(),
+            wrap: true, full_file: false, hide_comments: false, appearance: config::Appearance::Dark, dark_theme: String::new(),
             light_theme: String::new(), editor: String::new(), explain_label: String::new(), explain_open: false,
             explain_section_lines: 10,
         };

@@ -29,6 +29,7 @@ export type Session = {
   context_lines: number;
   hide_removed: boolean;
   wrap: boolean;
+  full_file: boolean;
   hide_comments: boolean;
   appearance: "dark" | "light" | "auto";
   dark_theme: string;

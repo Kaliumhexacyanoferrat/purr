@@ -37,7 +37,7 @@ purr                                 # review the checked-out branch against mai
 purr develop                         # review the checked-out branch against develop
 purr -u                              # review uncommitted changes (untracked files included) against HEAD
 purr -u main                         # the branch's commits plus uncommitted changes, against main
-purr [base-branch] [feature-branch] [-x _test.go,.snap] [-U 5] [--hide-removed] [--no-wrap] [--foreground] [-C repo]
+purr [base-branch] [feature-branch] [-x _test.go,.snap] [-U 5] [--hide-removed] [--no-wrap] [--full-file] [--foreground] [-C repo]
 ```
 
 `--json` prints the session and all diffs instead of opening a window, for scripts and AI tooling.
@@ -72,7 +72,7 @@ The diff runs from the merge-base of the two branches to the feature branch, lik
 | `c` | hide / show comments |
 | `e` | explain the section at the hovered line |
 | `[` / `]` | collapse / expand the file list / explain panel (or use their ‹ › knobs) |
-| `f` | full file |
+| `f` | full file (`full_file = true` in config or `--full-file` to start in it) |
 | `w` | line wrapping (on by default; `wrap = false` in config or `--no-wrap`) |
 | `+` / `-` | more / less context |
 | `/` | edit the suffix filter |

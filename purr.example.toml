@@ -19,6 +19,8 @@ hide_removed = false
 hide_comments = false
 # Wrap long lines (toggle with `w`; `--no-wrap` on the command line)
 wrap = true
+# Start in full-file view (toggle with `f`; `--full-file` on the command line)
+full_file = false
 
 # Where ctrl+click opens files:
 #   "auto"     your checkout if the feature branch is checked out, else a review worktree

@@ -39,6 +39,8 @@ pub struct Config {
     pub hide_removed: bool,
     /// Wrap long lines instead of scrolling horizontally.
     pub wrap: bool,
+    /// Start in full-file view instead of only the changes plus context.
+    pub full_file: bool,
     /// Start with comment lines hidden (also leaves them out of counts and
     /// hides files whose only changes are comments).
     pub hide_comments: bool,
@@ -151,6 +153,7 @@ impl Default for Config {
             context_lines: 3,
             hide_removed: false,
             wrap: true,
+            full_file: false,
             hide_comments: false,
             open_in: OpenIn::Auto,
             base: None,

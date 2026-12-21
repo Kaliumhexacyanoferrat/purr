@@ -92,7 +92,7 @@ function Review(props: { s: Session }) {
   // --- view options ---------------------------------------------------------
   const [hideRemoved, setHideRemoved] = createSignal(s.hide_removed);
   const [ctx, setCtx] = createSignal(s.context_lines);
-  const [fullFile, setFullFile] = createSignal(false);
+  const [fullFile, setFullFile] = createSignal(s.full_file);
   const [wrap, setWrap] = createSignal(s.wrap);
   const [explainOpen, setExplainOpen] = createSignal(s.explain_open);
   const [filesOpen, setFilesOpen] = createSignal(true);
